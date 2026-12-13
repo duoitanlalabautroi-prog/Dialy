@@ -1,0 +1,9 @@
+# (Tùy chọn) Proxy các request /api/* qua domain Netlify sang backend Node.js
+# Nếu bật dòng dưới, hãy thay URL thành domain backend thật của bạn (Render / Railway / Fly.io):
+# /api/*  https://your-backend.onrender.com/api/:splat  200!
+
+# Lưu ý: Netlify _redirects KHÔNG proxy được WebSocket (wss://.../ws),
+# vì vậy vẫn bắt buộc cấu hình VITE_API_BASE hoặc VITE_WS_URL trên Netlify.
+
+# SPA fallback (bắt buộc giữ ở dòng cuối cùng)
+/*  /index.html  200

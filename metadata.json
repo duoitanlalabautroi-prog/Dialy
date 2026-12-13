@@ -1,0 +1,8 @@
+{
+  "name": "Remix Bắn Cá Khảo Bài - Đấu Trường 3 Đội",
+  "description": "Mini-game bắn cá tương tác lớp học 3 đội kết hợp khảo bài trắc nghiệm và cướp quyền trả lời trên màn hình lớn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,305 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 16 && id.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'duoitanlalabautroi@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role is string && data.role in ['teacher', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string && data.uid == adminId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuestion(data, userId, questionId) {
+      return data.keys().hasAll([
+          'ownerId', 'questionId', 'type', 'prompt', 'options',
+          'correctIndex', 'topic', 'difficulty', 'timeLimitSec',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'questionId', 'type', 'prompt', 'imageUrl', 'options',
+          'correctIndex', 'shortAnswer', 'explanation', 'topic',
+          'difficulty', 'timeLimitSec', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.questionId is string && data.questionId == questionId && isValidId(data.questionId)
+        && data.type is string && data.type in ['mc', 'short']
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 600
+        && (
+          !('imageUrl' in data) ||
+          (data.imageUrl is string && data.imageUrl.size() <= 500 && (data.imageUrl == '' || data.imageUrl.matches('^https?://.*')))
+        )
+        && data.options is list && data.options.size() == 4
+        && data.options[0] is string && data.options[0].size() <= 240
+        && data.options[1] is string && data.options[1].size() <= 240
+        && data.options[2] is string && data.options[2].size() <= 240
+        && data.options[3] is string && data.options[3].size() <= 240
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3
+        && (!('shortAnswer' in data) || (data.shortAnswer is string && data.shortAnswer.size() <= 200))
+        && (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 500))
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80
+        && data.difficulty is string && data.difficulty in ['easy', 'medium', 'hard']
+        && data.timeLimitSec is int && data.timeLimitSec >= 5 && data.timeLimitSec <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomConfig(data, userId, roomId) {
+      return data.keys().hasAll([
+          'ownerId', 'roomId', 'startingBalance', 'matchDurationSec',
+          'gameSpeed', 'maxFishes', 'bossIntervalSec', 'bossHp',
+          'bossReward', 'teamNames', 'teamAutoSweep', 'configMap',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'roomId', 'startingBalance', 'matchDurationSec',
+          'gameSpeed', 'maxFishes', 'bossIntervalSec', 'bossHp',
+          'bossReward', 'teamNames', 'teamAutoSweep', 'configMap',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.roomId is string && data.roomId == roomId && isValidRoomId(data.roomId)
+        && data.startingBalance is int && data.startingBalance >= 50 && data.startingBalance <= 5000
+        && data.matchDurationSec is int && data.matchDurationSec >= 30 && data.matchDurationSec <= 3600
+        && data.gameSpeed is number && data.gameSpeed >= 0.5 && data.gameSpeed <= 2.0
+        && data.maxFishes is int && data.maxFishes >= 5 && data.maxFishes <= 100
+        && data.bossIntervalSec is int && data.bossIntervalSec >= 10 && data.bossIntervalSec <= 600
+        && data.bossHp is int && data.bossHp >= 10 && data.bossHp <= 5000
+        && data.bossReward is int && data.bossReward >= 10 && data.bossReward <= 5000
+        && data.teamNames is list && data.teamNames.size() == 4
+        && data.teamNames[0] is string && data.teamNames[0].size() >= 1 && data.teamNames[0].size() <= 40
+        && data.teamNames[1] is string && data.teamNames[1].size() >= 1 && data.teamNames[1].size() <= 40
+        && data.teamNames[2] is string && data.teamNames[2].size() >= 1 && data.teamNames[2].size() <= 40
+        && data.teamNames[3] is string && data.teamNames[3].size() >= 1 && data.teamNames[3].size() <= 40
+        && data.teamAutoSweep is list && data.teamAutoSweep.size() == 4
+        && data.teamAutoSweep[0] is bool
+        && data.teamAutoSweep[1] is bool
+        && data.teamAutoSweep[2] is bool
+        && data.teamAutoSweep[3] is bool
+        && data.configMap is map && data.configMap.keys().size() <= 30
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchRecord(data, userId, matchId) {
+      return data.keys().hasAll([
+          'ownerId', 'matchId', 'roomId', 'reason', 'durationSec',
+          'winnerTeamName', 'winnerBalance', 'teams', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'matchId', 'roomId', 'reason', 'durationSec',
+          'winnerTeamName', 'winnerBalance', 'teams', 'status', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.matchId is string && data.matchId == matchId && isValidId(data.matchId)
+        && isValidRoomId(data.roomId)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+        && data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 7200
+        && data.winnerTeamName is string && data.winnerTeamName.size() >= 1 && data.winnerTeamName.size() <= 60
+        && data.winnerBalance is int && data.winnerBalance >= 0 && data.winnerBalance <= 1000000
+        && data.teams is list && data.teams.size() == 4
+        && data.teams[0] is map && data.teams[1] is map && data.teams[2] is map && data.teams[3] is map
+        && data.status is string && data.status == 'finished'
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Match Rules (Auth -> Static -> Relational evaluation order) ---
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && (isOwner(adminId) || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isVerified()
+        && isValidId(adminId)
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().createdAt == request.time
+        && isBootstrappedAdmin();
+      allow update: if isVerified()
+        && isValidId(adminId)
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+        && isBootstrappedAdmin();
+      allow delete: if isVerified() && isValidId(adminId) && isBootstrappedAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'teacher' || isBootstrappedAdmin());
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+
+      match /questions/{questionId} {
+        allow get: if isVerified() && isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && existing().ownerId == userId && (isOwner(userId) || isAdmin());
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidQuestion(incoming(), userId, questionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && parentUserExists(userId);
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(questionId)
+          && isValidQuestion(incoming(), userId, questionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().questionId == existing().questionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'type', 'prompt', 'imageUrl', 'options', 'correctIndex',
+                'shortAnswer', 'explanation', 'topic', 'difficulty',
+                'timeLimitSec', 'updatedAt'
+              ])
+            )
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /roomConfigs/{roomId} {
+        allow get: if isVerified() && isValidId(userId) && isValidRoomId(roomId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && existing().ownerId == userId && (isOwner(userId) || isAdmin());
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidRoomId(roomId)
+          && isValidRoomConfig(incoming(), userId, roomId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && parentUserExists(userId);
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidRoomId(roomId)
+          && isValidRoomConfig(incoming(), userId, roomId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().roomId == existing().roomId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'startingBalance', 'matchDurationSec', 'gameSpeed',
+                'maxFishes', 'bossIntervalSec', 'bossHp', 'bossReward',
+                'teamNames', 'teamAutoSweep', 'configMap', 'updatedAt'
+              ])
+            )
+          )
+          && parentUserExists(userId);
+        allow delete: if isVerified() && isValidId(userId) && isValidRoomId(roomId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /matches/{matchId} {
+        allow get: if isVerified() && isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && existing().ownerId == userId && (isOwner(userId) || isAdmin());
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isValidMatchRecord(incoming(), userId, matchId)
+          && incoming().createdAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && parentUserExists(userId);
+        // Terminal State Locking: completed match records cannot be modified
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isValidMatchRecord(incoming(), userId, matchId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().matchId == existing().matchId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'reason', 'durationSec', 'winnerTeamName', 'winnerBalance', 'teams', 'status'
+          ])
+          && existing().status != 'finished'
+          && isAdmin();
+        allow delete: if isVerified() && isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}
