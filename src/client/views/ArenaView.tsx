@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HelpCircle, LogOut, Shield, Volume2, VolumeX, Zap } from 'lucide-react';
+import { BOSS_PERK_LABELS } from '../../engine/CreatureCatalog.ts';
 import type {
+  BossPerkType,
   ClientRole,
   RoomSnapshot,
   TeamId,
   TeamState,
 } from '../../engine/types.ts';
-import { TEAM_PALETTES } from '../../engine/types.ts';
+import { ARENA, TEAM_PALETTES } from '../../engine/types.ts';
 import { SoundFX } from '../audio/SoundFX.ts';
 import type { GameClient } from '../net/GameClient.ts';
 import { CannonRenderer } from '../render/CannonRenderer.ts';
@@ -117,7 +119,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           snap.bullets,
           snap.bombsInFlight,
           snap.fishStorm.active,
-          snap.inkClouds || []
+          snap.inkClouds || [],
+          snap.fishEvents
         );
       }
 
@@ -157,6 +160,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
       } else if (type === 'combat:impacts') {
         const impacts = Array.isArray(payload.impacts) ? payload.impacts : [];
         let playedNet = false;
+        let playedToxic = false;
         for (const imp of impacts) {
           const pal = TEAM_PALETTES[imp.teamId as TeamId];
           if (pal) {
@@ -166,10 +170,27 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             sound.playNet();
             playedNet = true;
           }
+          const toxicHits = Array.isArray(imp.toxicHits) ? imp.toxicHits : [];
+          for (const th of toxicHits) {
+            ocean.spawnFloatingText(
+              th.x,
+              th.y - 22,
+              `☠️ -${th.penalty}`,
+              th.teamId,
+              1.15
+            );
+            if (!playedToxic) {
+              sound.playToxicHit();
+              playedToxic = true;
+            }
+            if (th.teamId === myTeamIdRef.current) {
+              showToast(`☠️ Bắn trúng Cá Độc! Bị trừ ${th.penalty} điểm!`);
+            }
+          }
           const kills = Array.isArray(imp.kills) ? imp.kills : [];
           for (const k of kills) {
             const kTeam = snap.teams[k.killerTeamId];
-            if (kTeam) {
+            if (kTeam && k.reward > 0) {
               ocean.spawnCoins(k.x, k.y, kTeam, k.reward, Boolean(k.isBoss));
               ocean.spawnFloatingText(
                 k.x,
@@ -179,16 +200,40 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
                 k.isBoss ? 1.45 : 1.05
               );
             }
-            sound.playCoin(Boolean(k.isBoss || k.isMythical));
+            if (k.perkGranted && k.perkGranted !== 'none') {
+              const perkShort =
+                k.perkGranted === 'bubble_shield'
+                  ? '🛡️ KHIÊN 15s!'
+                  : k.perkGranted === 'rapid_fire'
+                    ? '⚡ TỐC BẮN 10s!'
+                    : k.perkGranted === 'power_overdrive'
+                      ? '🔥 MAX ĐẠN 5s!'
+                      : '👑 ×2 CÂU HỎI!';
+              ocean.spawnFloatingText(k.x, k.y - 46, perkShort, k.killerTeamId, 1.3);
+              sound.playPerkGranted();
+            } else if (k.reward > 0) {
+              sound.playCoin(Boolean(k.isBoss || k.isMythical));
+            }
           }
+        }
+      } else if (type === 'team:perk_granted') {
+        if (payload.teamId === myTeamIdRef.current) {
+          const label =
+            payload.label ||
+            BOSS_PERK_LABELS[payload.perk as BossPerkType] ||
+            'Quyền lợi đặc biệt!';
+          showToast(`🎁 Nhận quyền lợi: ${label}`);
+          sound.playPerkGranted();
         }
       } else if (type === 'boss:spawned') {
         ocean.shakeTrauma = Math.min(1, ocean.shakeTrauma + 0.45);
         sound.playBossSiren();
       } else if (type === 'mermaid:spawned') {
         sound.playMermaidAppear();
-      } else if (type === 'storm:started') {
-        sound.playStormAlert();
+      } else if (type === 'storm:started' || type === 'fish:events_updated') {
+        if (type === 'storm:started' || payload.bannerText) {
+          sound.playStormAlert();
+        }
       } else if (type === 'combat:bomb_launched') {
         sound.playBombLaunch();
       } else if (type === 'combat:bomb_exploded') {
@@ -224,7 +269,13 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
         sound.playQuizPrompt();
       } else if (type === 'quiz:updated') {
         if (payload.outcome === 'CORRECT') sound.playCorrect();
-        else if (payload.outcome === 'ENTER_STEAL' || payload.outcome === 'FAILED_ALL') sound.playWrong();
+        else if (
+          payload.outcome === 'ENTER_STEAL' ||
+          payload.outcome === 'FAILED_ALL' ||
+          payload.outcome === 'WRONG_CONTINUE'
+        ) {
+          sound.playWrong();
+        }
       } else if (type === 'match:ended') {
         ocean.spawnFireworkBurst();
         sound.playVictory();
@@ -301,7 +352,14 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
       } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
         e.preventDefault();
         client.send('team:level', { delta: 1 });
-      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+      } else if (
+        e.code === 'Digit1' ||
+        e.code === 'Digit2' ||
+        e.code === 'Digit3' ||
+        e.code === 'Digit4' ||
+        e.code === 'Digit5' ||
+        e.code === 'Digit6'
+      ) {
         const lvl = Number(e.code.replace('Digit', ''));
         client.send('team:level', { level: lvl });
       } else if (e.code === 'KeyQ') {
@@ -347,6 +405,53 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
       client.sendTeamInput(0, false, true);
     };
   }, [client, myTeamId, sound]);
+
+  // Mouse aiming & left-click shooting strictly locked to myTeamId
+  const mouseFireHeldRef = useRef(false);
+
+  const computeMouseAimOffset = (clientX: number, clientY: number): number | null => {
+    const tid = myTeamIdRef.current;
+    const snap = snapshotRef.current;
+    if (tid === null || snap.phase !== 'playing') return null;
+    const team = snap.teams[tid];
+    if (!team) return null;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const arenaX = (clientX / w) * ARENA.WIDTH;
+    const arenaY = (clientY / h) * ARENA.HEIGHT;
+    const dx = arenaX - team.x;
+    const dy = arenaY - team.y;
+    const rawOffset =
+      team.edge === 'top'
+        ? Math.atan2(dx, Math.max(12, dy))
+        : Math.atan2(dx, Math.max(12, -dy));
+    const maxRad = (Math.max(20, Math.min(82, snap.config.sweepAngleDeg || 66)) * Math.PI) / 180;
+    return Math.max(-maxRad, Math.min(maxRad, rawOffset));
+  };
+
+  useEffect(() => {
+    if (myTeamId === null) return;
+    const stopMouseFire = () => {
+      if (mouseFireHeldRef.current) {
+        mouseFireHeldRef.current = false;
+        client.sendTeamInput(0, false, true);
+      }
+    };
+    window.addEventListener('mouseup', stopMouseFire);
+    window.addEventListener('blur', stopMouseFire);
+    return () => {
+      window.removeEventListener('mouseup', stopMouseFire);
+      window.removeEventListener('blur', stopMouseFire);
+      stopMouseFire();
+    };
+  }, [client, myTeamId]);
+
+  useEffect(() => {
+    if (snapshot.phase !== 'playing' && mouseFireHeldRef.current) {
+      mouseFireHeldRef.current = false;
+      client.sendTeamInput(0, false, true);
+    }
+  }, [client, snapshot.phase]);
 
   const activeTeamCount = snapshot.config.activeTeamCount ?? 4;
   const activeTeams = useMemo(
@@ -481,6 +586,21 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
               ⚡{Math.ceil(team.superWeaponTimer)}s
             </span>
           )}
+          {team.powerOverdriveTimer > 0 && (
+            <span className="text-[10px] font-black text-orange-100 bg-orange-600/90 px-1 rounded">
+              🔥MAX {Math.ceil(team.powerOverdriveTimer)}s
+            </span>
+          )}
+          {team.rapidFireTimer > 0 && (
+            <span className="text-[10px] font-black text-cyan-100 bg-cyan-700/90 px-1 rounded">
+              ⚡TỐC {Math.ceil(team.rapidFireTimer)}s
+            </span>
+          )}
+          {team.quizPriorityBuff && (
+            <span className="text-[10px] font-black text-fuchsia-100 bg-fuchsia-700/90 px-1 rounded">
+              👑×2
+            </span>
+          )}
           {team.stunTimer > 0 && (
             <span className="text-[10px] font-black text-red-100 bg-red-700/90 px-1 rounded">
               CHOÁNG
@@ -488,7 +608,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           )}
           {team.protectionTimer > 0 && (
             <span className="text-[10px] font-black text-sky-100 bg-sky-700/80 px-1 rounded">
-              KHIÊN
+              🛡️{Math.ceil(team.protectionTimer)}s
             </span>
           )}
         </div>
@@ -500,7 +620,28 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   const rivals = myTeam ? activeTeams.filter((t) => t.id !== myTeam.id) : [];
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden select-none">
+    <div
+      className={`relative w-screen h-screen overflow-hidden select-none ${
+        myTeamId !== null && snapshot.phase === 'playing' ? 'cursor-crosshair' : ''
+      }`}
+      onMouseMove={(e) => {
+        if (myTeamIdRef.current === null || snapshotRef.current.phase !== 'playing') return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[role="dialog"]')) return;
+        const offset = computeMouseAimOffset(e.clientX, e.clientY);
+        if (offset !== null) client.sendTeamAim(offset);
+      }}
+      onMouseDown={(e) => {
+        if (e.button !== 0) return;
+        if (myTeamIdRef.current === null || snapshotRef.current.phase !== 'playing') return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, input, select, textarea, a, [role="dialog"], header, footer')) return;
+        const offset = computeMouseAimOffset(e.clientX, e.clientY);
+        if (offset !== null) client.sendTeamAim(offset, true);
+        mouseFireHeldRef.current = true;
+        client.sendTeamInput(0, true, true);
+      }}
+    >
       {/* 3-Layer Preserved Ocean + Cannon Canvases */}
       <canvas ref={bgCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-0" />
       <canvas ref={oceanCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-[1]" />
@@ -766,6 +907,24 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           </div>
         )}
 
+        {snapshot.fishEvents?.circleSwarm?.active && (
+          <div className="px-5 py-1.5 rounded-full bg-sky-950/95 border-2 border-sky-300 text-sky-100 font-black text-xs md:text-sm shadow-xl">
+            🌀 SỰ KIỆN CÁ VÒNG TRÒN ({Math.max(1, Math.ceil(snapshot.fishEvents.circleSwarm.remainingSec))}s)
+          </div>
+        )}
+
+        {snapshot.fishEvents?.bossWave?.active && (
+          <div className="px-5 py-1.5 rounded-full bg-purple-950/95 border-2 border-purple-300 text-purple-100 font-black text-xs md:text-sm shadow-xl">
+            🌊 LÀN SÓNG BOSS ({Math.max(1, Math.ceil(snapshot.fishEvents.bossWave.remainingSec))}s)
+          </div>
+        )}
+
+        {snapshot.fishEvents?.toxicEvent?.active && (
+          <div className="px-5 py-1.5 rounded-full bg-lime-950/95 border-2 border-lime-400 text-lime-200 font-black text-xs md:text-sm shadow-xl">
+            ☠️ CẢNH BÁO CÁ ĐỘC — TRÁNH BẮN TRÚNG ({Math.max(1, Math.ceil(snapshot.fishEvents.toxicEvent.remainingSec))}s)
+          </div>
+        )}
+
         {snapshot.phase === 'paused' && (
           <div className="px-6 py-2 rounded-full bg-amber-950/95 border-2 border-amber-300 text-amber-100 font-black text-sm md:text-base shadow-xl">
             TRẬN ĐẤU ĐANG TẠM DỪNG BỞI QUẢN TRÒ
@@ -801,10 +960,14 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
 
       {/* Optional [?] 10s Keybind Popover */}
       {showHelp && (
-        <div className="fixed top-[106px] right-4 z-30 modal-ocean-card rounded-2xl p-4 w-72 text-xs space-y-2">
-          <div className="font-black text-amber-200 text-sm">Phím điều khiển đội của bạn</div>
+        <div className="fixed top-[106px] right-4 z-30 modal-ocean-card rounded-2xl p-4 w-80 text-xs space-y-2">
+          <div className="font-black text-amber-200 text-sm">Điều khiển đội của bạn</div>
+          <div className="flex justify-between gap-2">
+            <span>Ngắm & Bắn chuột:</span>
+            <span className="text-cyan-200 font-bold">Di chuột + Chuột trái</span>
+          </div>
           <div className="flex justify-between">
-            <span>Xoay nòng:</span>
+            <span>Xoay nòng phím:</span>
             <span><span className="kbd-chip">A</span> / <span className="kbd-chip">D</span> hoặc <span className="kbd-chip">◀</span> <span className="kbd-chip">▶</span></span>
           </div>
           <div className="flex justify-between">
@@ -812,8 +975,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
             <span><span className="kbd-chip">W</span> / <span className="kbd-chip">▲</span> / <span className="kbd-chip">Space</span></span>
           </div>
           <div className="flex justify-between">
-            <span>Đổi súng (LV1–LV4):</span>
-            <span><span className="kbd-chip">S</span> / <span className="kbd-chip">1</span>–<span className="kbd-chip">4</span></span>
+            <span>Đổi súng (LV1–LV6):</span>
+            <span><span className="kbd-chip">S</span> / <span className="kbd-chip">1</span>–<span className="kbd-chip">6</span></span>
           </div>
           <div className="flex justify-between">
             <span>Công kích / Phóng Bom:</span>

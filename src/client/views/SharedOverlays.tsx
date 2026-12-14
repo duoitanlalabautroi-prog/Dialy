@@ -32,11 +32,31 @@ export const SharedQuizOverlay: React.FC<SharedQuizOverlayProps> = ({
   const letters = ['A', 'B', 'C', 'D'];
   const trigTeam = teams[quiz.triggerTeamId];
   const activeTeam = quiz.activeTeamId !== null ? teams[quiz.activeTeamId] : null;
-  const isMyTurn =
+  const wrongTeams = quiz.wrongTeams || [];
+  const priorityLock = (quiz.priorityLockTimer || 0) > 0;
+  const priorityTeam =
+    quiz.priorityTeamId !== null && quiz.priorityTeamId !== undefined
+      ? teams[quiz.priorityTeamId]
+      : null;
+
+  const isLockedOut = myTeamId !== null && wrongTeams.includes(myTeamId);
+  const blockedByPriority =
+    Boolean(quiz.allTeamsMode) &&
+    priorityLock &&
     myTeamId !== null &&
-    quiz.activeTeamId === myTeamId &&
-    (quiz.phase === 'QUIZ_ACTIVE' || quiz.phase === 'STEAL_ANSWER');
+    myTeamId !== quiz.priorityTeamId;
+
+  const isMyTurn = quiz.allTeamsMode
+    ? myTeamId !== null &&
+      quiz.phase === 'QUIZ_ACTIVE' &&
+      !isLockedOut &&
+      !blockedByPriority
+    : myTeamId !== null &&
+      quiz.activeTeamId === myTeamId &&
+      (quiz.phase === 'QUIZ_ACTIVE' || quiz.phase === 'STEAL_ANSWER');
+
   const canISteal =
+    !quiz.allTeamsMode &&
     myTeamId !== null &&
     quiz.phase === 'STEAL_PHASE' &&
     myTeamId !== quiz.triggerTeamId;
@@ -50,7 +70,19 @@ export const SharedQuizOverlay: React.FC<SharedQuizOverlayProps> = ({
       ? `CƠ HỘI BỨT PHÁ CHO ${trigTeam.name.toUpperCase()} — MỐC ${quiz.milestoneValue} ĐIỂM!`
       : `CÂU HỎI KHẢO BÀI CHO ${trigTeam.name.toUpperCase()} (+${quiz.reward} ĐIỂM & SUPER WEAPON)!`;
 
-  if (quiz.phase === 'STEAL_PHASE') {
+  if (quiz.allTeamsMode) {
+    if (priorityTeam && priorityLock) {
+      bannerBg = 'rgba(134, 25, 143, 0.35)';
+      bannerBorder = '#e879f9';
+      bannerTitle = `👑 ĐẶC QUYỀN ${priorityTeam.name.toUpperCase()} (${Math.ceil(
+        quiz.priorityLockTimer
+      )}s) — TRẢ LỜI ĐÚNG ×2 ĐIỂM!`;
+    } else {
+      bannerBg = 'rgba(14, 116, 144, 0.32)';
+      bannerBorder = '#22d3ee';
+      bannerTitle = `ĐUA TOÀN BỘ ${activeTeamCount} ĐỘI! ĐỘI ĐÚNG ĐẦU TIÊN +${quiz.reward} ĐIỂM & SUPER WEAPON!`;
+    }
+  } else if (quiz.phase === 'STEAL_PHASE') {
     bannerBg = 'rgba(234, 88, 12, 0.30)';
     bannerBorder = '#fb923c';
     bannerTitle = `CƯỚP QUYỀN TRẢ LỜI! (+${quiz.reward} BALANCE & SUPER WEAPON)`;
@@ -87,6 +119,11 @@ export const SharedQuizOverlay: React.FC<SharedQuizOverlayProps> = ({
           <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-600">
             Loại: {quiz.question.type === 'short' ? 'Trả lời ngắn' : 'Trắc nghiệm'}
           </span>
+          {priorityTeam && (
+            <span className="px-2 py-0.5 rounded bg-fuchsia-900/90 border border-fuchsia-400 text-fuchsia-100 font-bold">
+              👑 {priorityTeam.name} ×2 điểm
+            </span>
+          )}
           {activeTeam && (
             <span
               className="px-2 py-0.5 rounded font-bold"
@@ -99,6 +136,51 @@ export const SharedQuizOverlay: React.FC<SharedQuizOverlayProps> = ({
             </span>
           )}
         </div>
+
+        {quiz.allTeamsMode && (
+          <div className="flex flex-wrap items-center gap-1.5 mb-3 text-xs">
+            {teams.slice(0, activeTeamCount).map((t) => {
+              const wrong = wrongTeams.includes(t.id);
+              const isWinner = quiz.winnerTeamId === t.id;
+              const isPrio = quiz.priorityTeamId === t.id;
+              return (
+                <span
+                  key={t.id}
+                  className={`px-2.5 py-1 rounded-lg border font-bold ${
+                    isWinner
+                      ? 'bg-emerald-800 border-emerald-300 text-emerald-100'
+                      : wrong
+                        ? 'bg-red-950/80 border-red-500/70 text-red-200 line-through opacity-75'
+                        : isPrio
+                          ? 'bg-fuchsia-900/80 border-fuchsia-300 text-fuchsia-100'
+                          : 'bg-slate-900/85 border-slate-600 text-slate-200'
+                  }`}
+                >
+                  {t.name}{' '}
+                  {isWinner ? '✓ ĐÚNG' : wrong ? '✕ SAI' : isPrio ? '👑 Ưu tiên ×2' : '· Sẵn sàng'}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {quiz.penaltySummary && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-red-950/75 border border-red-400/70 text-xs font-bold text-red-100">
+            ⚠️ {quiz.penaltySummary}
+          </div>
+        )}
+
+        {isLockedOut && quiz.phase !== 'RESOLVED' && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-400 text-xs font-bold text-rose-100">
+            Đội của bạn đã trả lời sai câu hỏi này — chờ các đội còn lại hoàn thành!
+          </div>
+        )}
+
+        {blockedByPriority && !isLockedOut && quiz.phase !== 'RESOLVED' && priorityTeam && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-fuchsia-950/80 border border-fuchsia-400 text-xs font-bold text-fuchsia-100">
+            👑 {priorityTeam.name} đang giữ quyền ưu tiên trả lời trước ({Math.ceil(quiz.priorityLockTimer)}s)...
+          </div>
+        )}
 
         <h2 className="text-xl md:text-2xl font-extrabold text-white leading-snug mb-4">
           {quiz.question.prompt}
@@ -114,7 +196,7 @@ export const SharedQuizOverlay: React.FC<SharedQuizOverlayProps> = ({
           </div>
         )}
 
-        {quiz.phase === 'STEAL_PHASE' && (
+        {quiz.phase === 'STEAL_PHASE' && !quiz.allTeamsMode && (
           <div className="p-4 rounded-2xl bg-orange-950/60 border-2 border-orange-400 text-center mb-4">
             <div className="text-lg font-black text-orange-200 mb-1">
               CƯỚP QUYỀN TRẢ LỜI! (+{quiz.reward} BALANCE)

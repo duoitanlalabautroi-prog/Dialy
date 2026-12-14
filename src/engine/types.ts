@@ -64,6 +64,17 @@ export type CreatureAIState =
   | 'vulnerable'
   | 'evading';
 
+export type WeaponLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+export type BossPerkType =
+  | 'none'
+  | 'bubble_shield'
+  | 'rapid_fire'
+  | 'power_overdrive'
+  | 'quiz_priority';
+
+export type QuizWrongPenaltyMode = 'deduct' | 'stun' | 'both';
+
 export type SpecialAbilityType =
   | 'none'
   | 'ink_cloud'
@@ -122,6 +133,7 @@ export interface CreatureDefinition {
   schoolMin: number;
   schoolMax: number;
   specialAbility: SpecialAbilityType;
+  perk?: BossPerkType;
 }
 
 export interface InkCloudEntity {
@@ -136,7 +148,7 @@ export interface InkCloudEntity {
 export type ClientRole = 'team0' | 'team1' | 'team2' | 'team3' | 'projector' | 'admin';
 
 export interface WeaponSpec {
-  level: 1 | 2 | 3 | 4;
+  level: WeaponLevel;
   cost: number;
   damage: number;
   speed: number;
@@ -198,6 +210,11 @@ export interface QuizConfig {
   stealNoAnswerPenalty: number;
   autoPresentOnMilestone: boolean;
   selfGradeMode: boolean;
+  allTeamsRaceMode: boolean;
+  wrongPenaltyMode: QuizWrongPenaltyMode;
+  wrongPenaltyPoints: number;
+  wrongStunDurationSec: number;
+  priorityHeadStartSec: number;
 }
 
 export interface GameConfig {
@@ -220,7 +237,7 @@ export interface GameConfig {
   sweepAngleDeg: number;
   teamNames: [string, string, string, string];
   teamAutoSweep: [boolean, boolean, boolean, boolean];
-  weapons: Record<1 | 2 | 3 | 4, WeaponSpec>;
+  weapons: Record<WeaponLevel, WeaponSpec>;
   fishTiers: Record<FishTier, FishTierConfig>;
   creatures: CreatureDefinition[];
   milestones: MilestoneConfigItem[];
@@ -244,12 +261,15 @@ export interface TeamState {
   autoSweep: boolean;
   /** Unified primary resource: AMMUNITION === SCORE */
   balance: number;
-  weaponLevel: 1 | 2 | 3 | 4;
+  weaponLevel: WeaponLevel;
   cooldown: number;
   recoil: number;
   superWeaponTimer: number;
   stunTimer: number;
   protectionTimer: number;
+  rapidFireTimer: number;
+  powerOverdriveTimer: number;
+  quizPriorityBuff: boolean;
   attackCooldownTimer: number;
   bombs: number;
   fishCaught: number;
@@ -305,6 +325,13 @@ export interface FishEntity {
   damageMultiplier: number;
   schoolId: number | null;
   specialAbility: SpecialAbilityType;
+  perk: BossPerkType;
+  isToxic: boolean;
+  toxicPenalty: number;
+  orbitMode: boolean;
+  orbitAngle: number;
+  orbitRadius: number;
+  orbitSpeed: number;
 }
 
 export interface BulletEntity {
@@ -319,7 +346,8 @@ export interface BulletEntity {
   damage: number;
   netRadius: number;
   isSuper: boolean;
-  level: 1 | 2 | 3 | 4;
+  isOverdrive?: boolean;
+  level: WeaponLevel;
 }
 
 export interface NetEntity {
@@ -386,6 +414,11 @@ export interface QuizSession {
   winnerTeamId: TeamId | null;
   isCorrect: boolean;
   selectedOption: number | null;
+  allTeamsMode: boolean;
+  wrongTeams: TeamId[];
+  priorityTeamId: TeamId | null;
+  priorityLockTimer: number;
+  penaltySummary?: string;
 }
 
 export interface EventLogEntry {
@@ -401,6 +434,12 @@ export interface FishStormState {
   cooldownSec: number;
 }
 
+export interface FishEventsState {
+  circleSwarm: { active: boolean; remainingSec: number };
+  bossWave: { active: boolean; remainingSec: number };
+  toxicEvent: { active: boolean; remainingSec: number };
+}
+
 export interface RoomSnapshot {
   roomId: string;
   phase: MatchPhase;
@@ -409,6 +448,7 @@ export interface RoomSnapshot {
   bossWarningTimer: number;
   bossBannerText: string;
   fishStorm: FishStormState;
+  fishEvents: FishEventsState;
   config: GameConfig;
   teams: TeamState[];
   fishes: FishEntity[];

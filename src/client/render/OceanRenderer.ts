@@ -1,5 +1,14 @@
 import { ARENA, TEAM_PALETTES } from '../../engine/types.ts';
-import type { BombFlight, BulletEntity, FishEntity, InkCloudEntity, NetEntity, TeamId, TeamState } from '../../engine/types.ts';
+import type {
+  BombFlight,
+  BulletEntity,
+  FishEntity,
+  FishEventsState,
+  InkCloudEntity,
+  NetEntity,
+  TeamId,
+  TeamState,
+} from '../../engine/types.ts';
 import { drawCreatureSprite } from './CreatureRenderer.ts';
 
 export interface CoinParticle {
@@ -358,7 +367,8 @@ export class OceanRenderer {
     bullets: BulletEntity[],
     bombs: BombFlight[],
     stormActive: boolean,
-    inkClouds: InkCloudEntity[] = []
+    inkClouds: InkCloudEntity[] = [],
+    fishEvents?: FishEventsState
   ): void {
     ctx.clearRect(0, 0, viewportW, viewportH);
     ctx.save();
@@ -375,6 +385,32 @@ export class OceanRenderer {
       const cy = ARENA.HEIGHT * 0.48 + Math.cos(elapsedTime * 0.55 + i) * 28;
       const rx = 110 + Math.sin(elapsedTime + i * 2) * 24;
       ctx.drawImage(this.causticSprite, cx - rx, cy - rx, rx * 2, rx * 2);
+    }
+
+    // Circle Swarm whirlpool guide rings
+    if (fishEvents?.circleSwarm?.active) {
+      ctx.save();
+      ctx.translate(ARENA.WIDTH / 2, ARENA.HEIGHT / 2);
+      ctx.rotate(elapsedTime * 1.4);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([18, 14]);
+      [92, 165, 235].forEach((ringR) => {
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Toxic Fish subtle warning tint along edges
+    if (fishEvents?.toxicEvent?.active) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(163, 230, 53, 0.35)';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, ARENA.WIDTH - 8, ARENA.HEIGHT - 8);
+      ctx.restore();
     }
 
     // Fish Storm subtle directional water streaks (never occludes fish or cannons)
@@ -487,7 +523,7 @@ export class OceanRenderer {
       ctx.restore();
     }
 
-    // 5. Bullets (Lv 1-4 + Super Weapon)
+    // 5. Bullets (Lv 1-6 + Overdrive + Super Weapon)
     for (let i = 0; i < bullets.length; i++) {
       const b = bullets[i];
       const pal = TEAM_PALETTES[b.teamId];
@@ -495,30 +531,100 @@ export class OceanRenderer {
       ctx.translate(b.x, b.y);
       ctx.rotate(b.angle);
 
-      if (b.isSuper) {
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.38)';
+      if (b.isSuper || b.isOverdrive || b.level >= 6) {
+        const tailLen = b.isSuper ? 42 : 34;
+        const glowColor = b.isOverdrive ? 'rgba(251, 146, 60, 0.46)' : 'rgba(253, 224, 71, 0.42)';
+        ctx.fillStyle = glowColor;
         ctx.beginPath();
-        ctx.ellipse(0, 0, 36, 15, 0, 0, Math.PI * 2);
+        ctx.ellipse(-4, 0, tailLen, b.radius * 0.9, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#fef08a';
+        ctx.strokeStyle = b.isOverdrive ? '#fb923c' : '#fef08a';
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.ellipse(0, 0, 26, 9, 0, 0, Math.PI * 2);
+        ctx.arc(0, 0, b.radius * 1.25, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = b.isSuper ? '#fef08a' : pal.primary;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, b.radius * 1.35, b.radius * 0.65, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.ellipse(4, 0, 14, 4.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(4, 0, b.radius * 0.65, b.radius * 0.3, 0, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        if (b.level === 4) {
-          ctx.strokeStyle = '#fde047';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, b.radius * 1.45, 0, Math.PI * 2);
-          ctx.stroke();
-        }
+      } else if (b.level === 5) {
+        // Winged plasma spear
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(-6, 0, b.radius * 1.9, b.radius * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = pal.primary;
+        ctx.strokeStyle = '#bae6fd';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(b.radius * 1.3, 0);
+        ctx.lineTo(-b.radius * 0.6, -b.radius * 0.78);
+        ctx.lineTo(-b.radius * 0.25, 0);
+        ctx.lineTo(-b.radius * 0.6, b.radius * 0.78);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(b.radius * 0.35, 0, b.radius * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.level === 4) {
+        ctx.strokeStyle = '#e879f9';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius * 1.42, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.fillStyle = pal.glow;
         ctx.beginPath();
-        ctx.arc(0, 0, b.radius * 1.65, 0, Math.PI * 2);
+        ctx.arc(0, 0, b.radius * 1.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = pal.primary;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(b.radius * 0.25, -b.radius * 0.2, b.radius * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.level === 3) {
+        // Twin plasma capsule
+        ctx.fillStyle = pal.glow;
+        ctx.beginPath();
+        ctx.ellipse(-4, 0, b.radius * 1.85, b.radius * 1.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = pal.primary;
+        ctx.strokeStyle = '#86efac';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, b.radius * 1.25, b.radius * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(b.radius * 0.35, 0, b.radius * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.level === 2) {
+        // Bright trail orb
+        ctx.fillStyle = pal.glow;
+        ctx.beginPath();
+        ctx.ellipse(-5, 0, b.radius * 1.9, b.radius * 1.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = pal.primary;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(b.radius * 0.2, 0, b.radius * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = pal.glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius * 1.6, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = pal.primary;
         ctx.beginPath();

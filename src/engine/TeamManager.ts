@@ -31,6 +31,9 @@ export class TeamManager {
         superWeaponTimer: 0,
         stunTimer: 0,
         protectionTimer: 0,
+        rapidFireTimer: 0,
+        powerOverdriveTimer: 0,
+        quizPriorityBuff: false,
         attackCooldownTimer: 0,
         bombs: 0,
         fishCaught: 0,
@@ -83,6 +86,8 @@ export class TeamManager {
       if (t.superWeaponTimer > 0) t.superWeaponTimer = Math.max(0, t.superWeaponTimer - dt);
       if (t.stunTimer > 0) t.stunTimer = Math.max(0, t.stunTimer - dt);
       if (t.protectionTimer > 0) t.protectionTimer = Math.max(0, t.protectionTimer - dt);
+      if (t.rapidFireTimer > 0) t.rapidFireTimer = Math.max(0, t.rapidFireTimer - dt);
+      if (t.powerOverdriveTimer > 0) t.powerOverdriveTimer = Math.max(0, t.powerOverdriveTimer - dt);
       if (t.attackCooldownTimer > 0) t.attackCooldownTimer = Math.max(0, t.attackCooldownTimer - dt);
     }
   }

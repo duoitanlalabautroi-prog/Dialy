@@ -215,6 +215,8 @@ export const AccountManagerTab: React.FC<AccountManagerTabProps> = ({
   );
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const isPrivateDevPreview =
+    typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-');
   const projectorUrl = projectorPin ? `${baseUrl}/?projectorPin=${encodeURIComponent(projectorPin)}` : baseUrl;
 
   const teamAccent: Record<string, string> = {
@@ -263,6 +265,11 @@ export const AccountManagerTab: React.FC<AccountManagerTabProps> = ({
               <span>{copiedKey === 'player-url' ? 'Đã chép link' : 'Chép link vào game'}</span>
             </button>
           </div>
+          {isPrivateDevPreview && (
+            <div className="px-3 py-2 rounded-xl bg-amber-950/90 border border-amber-400/70 text-amber-100 text-[11px] leading-relaxed">
+              <strong>Lưu ý:</strong> Link <code>ais-dev-...</code> là môi trường phát triển riêng của AI Studio nên máy tính khác sẽ không mở được. Để 3 đội vào chơi online, hãy mở bằng link sau khi deploy (Netlify / Render) hoặc link <strong>Share App</strong> (<code>ais-pre-...</code>).
+            </div>
+          )}
           <label className="flex items-center gap-2 pt-1 text-xs text-amber-100 cursor-pointer">
             <input
               type="checkbox"

@@ -1,6 +1,7 @@
 import { AdminManager, createDefaultConfig } from './AdminManager.ts';
 import { CollisionManager } from './CollisionManager.ts';
 import { CombatManager } from './CombatManager.ts';
+import { BOSS_PERK_LABELS } from './CreatureCatalog.ts';
 import { EconomyManager } from './EconomyManager.ts';
 import { FishManager } from './FishManager.ts';
 import type { FishResetMode } from './FishManager.ts';
@@ -10,6 +11,7 @@ import { ProjectileManager } from './ProjectileManager.ts';
 import { QuizManager } from './QuizManager.ts';
 import { TeamManager } from './TeamManager.ts';
 import type {
+  FishEventsState,
   GameConfig,
   QuizQuestion,
   RoomSnapshot,
@@ -40,6 +42,7 @@ export class GameRoomEngine {
   public questionBank: QuizQuestion[] = [];
   private aimInputs: Record<TeamId, -1 | 0 | 1> = { 0: 0, 1: 0, 2: 0, 3: 0 };
   private fireHeld: Record<TeamId, boolean> = { 0: false, 1: false, 2: false, 3: false };
+  private lastManualAimAt: Record<TeamId, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
   private pendingEvents: RoomBroadcastEvent[] = [];
   public hasConnectedAdmin = false;
 
@@ -92,12 +95,33 @@ export class GameRoomEngine {
     });
     this.aimInputs = { 0: 0, 1: 0, 2: 0, 3: 0 };
     this.fireHeld = { 0: false, 1: false, 2: false, 3: false };
-    this.adminManager.log('match', 'Trận đấu mới đã bắt đầu (300 balance mỗi đội).');
+    this.lastManualAimAt = { 0: 0, 1: 0, 2: 0, 3: 0 };
+    this.adminManager.log(
+      'match',
+      `Trận đấu mới đã bắt đầu (${this.config.startingBalance} balance mỗi đội).`
+    );
     this.emitEvent('match:started', { snapshot: this.getSnapshot() });
   }
 
-  public setTeamInput(teamId: TeamId, rotateDir: -1 | 0 | 1, firing: boolean): void {
+  public setTeamAim(teamId: TeamId, angleOffset: number): void {
+    const team = this.teamManager.getTeam(teamId);
+    this.weaponManager.setAimAngleOffset(team, angleOffset, this.config);
+    this.lastManualAimAt[teamId] = Date.now();
+  }
+
+  public setTeamInput(
+    teamId: TeamId,
+    rotateDir: -1 | 0 | 1,
+    firing: boolean,
+    angleOffset?: number
+  ): void {
     this.aimInputs[teamId] = rotateDir;
+    if (rotateDir !== 0) {
+      this.lastManualAimAt[teamId] = Date.now();
+    }
+    if (typeof angleOffset === 'number' && Number.isFinite(angleOffset)) {
+      this.setTeamAim(teamId, angleOffset);
+    }
     const wasHeld = this.fireHeld[teamId];
     this.fireHeld[teamId] = firing;
     if (firing && !wasHeld) {
@@ -183,7 +207,8 @@ export class GameRoomEngine {
     milestoneValue = 0,
     customReward?: number,
     customTimeSec?: number,
-    milestoneReqId?: string
+    milestoneReqId?: string,
+    allTeamsModeOverride?: boolean
   ): boolean {
     if (this.quizManager.activeQuiz) return false;
     let question = questionId
@@ -204,11 +229,20 @@ export class GameRoomEngine {
       question,
       this.config,
       customReward,
-      customTimeSec
+      customTimeSec,
+      { allTeamsMode: allTeamsModeOverride, teams: this.teamManager.teams }
     );
     this.matchManager.enterQuiz();
     const team = this.teamManager.getTeam(teamId);
-    this.adminManager.log('quiz', `Mở câu hỏi cho ${team.name} (Mốc ${milestoneValue || 'Admin'}).`);
+    const modeLabel = session.allTeamsMode ? 'Toàn đội đua' : team.name;
+    const prioNote =
+      session.priorityTeamId !== null
+        ? ` · Ưu tiên ×2: ${this.teamManager.getTeam(session.priorityTeamId).name}`
+        : '';
+    this.adminManager.log(
+      'quiz',
+      `Mở câu hỏi (${modeLabel}${prioNote}, Mốc ${milestoneValue || 'Admin'}).`
+    );
     this.emitEvent('quiz:started', { activeQuiz: session });
     return true;
   }
@@ -229,6 +263,7 @@ export class GameRoomEngine {
     if (!q) return;
 
     if (q.question.type === 'short' && typeof shortText === 'string') {
+      const prevBalances = this.teamManager.teams.map((t) => t.balance);
       const res = this.quizManager.submitShortAnswer(
         teamId,
         shortText,
@@ -237,7 +272,20 @@ export class GameRoomEngine {
         this.economyManager
       );
       if (res.outcome !== 'IGNORED') {
-        if (res.outcome === 'CORRECT') this.markCurrentQuestionUsed();
+        if (res.outcome === 'CORRECT' && res.teamId !== undefined) {
+          this.markCurrentQuestionUsed();
+          const winner = this.teamManager.getTeam(res.teamId);
+          this.adminManager.log(
+            'quiz',
+            `${winner.name} trả lời ĐÚNG (+${res.reward} balance & Super Weapon).`
+          );
+          this.checkMilestonesAfterGain(winner.id, prevBalances[winner.id]);
+        } else if (res.outcome === 'WRONG_CONTINUE') {
+          this.adminManager.log('quiz', res.penaltySummary || 'Trả lời sai — các đội khác tiếp tục.');
+        } else if (res.outcome === 'FAILED_ALL') {
+          this.markCurrentQuestionUsed();
+          this.adminManager.log('quiz', res.penaltySummary || 'Không đội nào trả lời đúng câu hỏi.');
+        }
         this.emitEvent('quiz:updated', {
           activeQuiz: this.quizManager.activeQuiz,
           outcome: res.outcome,
@@ -266,9 +314,11 @@ export class GameRoomEngine {
           this.checkMilestonesAfterGain(winner.id, prevBalances[winner.id]);
         } else if (res.outcome === 'ENTER_STEAL') {
           this.adminManager.log('quiz', 'Trả lời sai — chuyển sang STEAL PHASE!');
+        } else if (res.outcome === 'WRONG_CONTINUE') {
+          this.adminManager.log('quiz', res.penaltySummary || 'Trả lời sai — các đội khác tiếp tục.');
         } else if (res.outcome === 'FAILED_ALL') {
           this.markCurrentQuestionUsed();
-          this.adminManager.log('quiz', 'Không đội nào trả lời đúng câu hỏi.');
+          this.adminManager.log('quiz', res.penaltySummary || 'Không đội nào trả lời đúng câu hỏi.');
         }
         this.emitEvent('quiz:updated', {
           activeQuiz: this.quizManager.activeQuiz,
@@ -292,6 +342,8 @@ export class GameRoomEngine {
       if (res.outcome === 'CORRECT' && res.teamId !== undefined) {
         this.markCurrentQuestionUsed();
         this.checkMilestonesAfterGain(res.teamId, prevBalances[res.teamId]);
+      } else if (res.outcome === 'WRONG_CONTINUE') {
+        this.adminManager.log('quiz', res.penaltySummary || 'Trả lời sai — các đội khác tiếp tục.');
       } else if (res.outcome === 'FAILED_ALL') {
         this.markCurrentQuestionUsed();
       }
@@ -317,6 +369,48 @@ export class GameRoomEngine {
     this.fishManager.stopFishStorm(this.config);
     this.adminManager.log('storm', 'FISH STORM đã kết thúc.');
     this.emitEvent('storm:stopped', { fishStorm: this.fishManager.storm });
+  }
+
+  public triggerCircleSwarm(durationSec = 18): void {
+    this.fishManager.startCircleSwarm(this.config, durationSec);
+    this.adminManager.log('storm', `Sự kiện CÁ VÒNG TRÒN kích hoạt (${Math.round(durationSec)}s)!`);
+    this.emitEvent('fish:events_updated', {
+      fishEvents: this.cloneFishEvents(),
+      warningSec: this.fishManager.bossWarningTimer,
+      bannerText: this.fishManager.bossBannerText,
+      fishes: this.fishManager.fishes,
+    });
+  }
+
+  public triggerBossWave(durationSec = 20): void {
+    this.fishManager.startBossWave(this.config, durationSec);
+    this.adminManager.log('storm', `Sự kiện LÀN SÓNG BOSS kích hoạt (${Math.round(durationSec)}s)!`);
+    this.emitEvent('fish:events_updated', {
+      fishEvents: this.cloneFishEvents(),
+      warningSec: this.fishManager.bossWarningTimer,
+      bannerText: this.fishManager.bossBannerText,
+      fishes: this.fishManager.fishes,
+    });
+  }
+
+  public triggerToxicEvent(durationSec = 18, penalty = 25): void {
+    this.fishManager.startToxicEvent(this.config, durationSec, penalty);
+    this.adminManager.log('storm', `Sự kiện CÁ ĐỘC kích hoạt (-${penalty} điểm nếu bắn trúng)!`);
+    this.emitEvent('fish:events_updated', {
+      fishEvents: this.cloneFishEvents(),
+      warningSec: this.fishManager.bossWarningTimer,
+      bannerText: this.fishManager.bossBannerText,
+      fishes: this.fishManager.fishes,
+    });
+  }
+
+  public stopAllFishEvents(): void {
+    this.fishManager.stopAllEvents();
+    this.adminManager.log('admin', 'Đã dừng toàn bộ sự kiện cá đặc biệt.');
+    this.emitEvent('fish:events_updated', {
+      fishEvents: this.cloneFishEvents(),
+      fishes: this.fishManager.fishes,
+    });
   }
 
   public resetFishes(mode: FishResetMode): number {
@@ -368,10 +462,12 @@ export class GameRoomEngine {
     // Team timers, barrel aim, held fire
     this.teamManager.tickTimers(dt);
     const activeCount = this.config.activeTeamCount ?? 4;
+    const nowMs = Date.now();
     for (let i = 0; i < activeCount; i++) {
       const tid = i as TeamId;
       const team = this.teamManager.getTeam(tid);
-      this.weaponManager.stepBarrelAngle(team, this.aimInputs[tid], this.config, dt);
+      const skipAutoSweep = nowMs - this.lastManualAimAt[tid] < 1800;
+      this.weaponManager.stepBarrelAngle(team, this.aimInputs[tid], this.config, dt, skipAutoSweep);
       if (this.fireHeld[tid]) {
         this.tryShootTeam(tid);
       }
@@ -392,7 +488,7 @@ export class GameRoomEngine {
       this.emitEvent('combat:bomb_exploded', { ...ex, message: msg });
     });
 
-    // Fish simulation, Boss, Storm
+    // Fish simulation, Boss, Storm & Events
     const fishCycle = this.fishManager.step(dt, this.config, this.projectileManager.bullets);
     if (fishCycle.bossSpawned) {
       const msg = this.fishManager.bossBannerText || 'BOSS ĐẠI DƯƠNG ĐÃ XUẤT HIỆN!';
@@ -417,6 +513,9 @@ export class GameRoomEngine {
       this.adminManager.log('storm', 'FISH STORM kết thúc.');
       this.emitEvent('storm:stopped', { fishStorm: this.fishManager.storm });
     }
+    if (fishCycle.eventsChanged) {
+      this.emitEvent('fish:events_updated', { fishEvents: this.cloneFishEvents() });
+    }
 
     // Projectiles & collisions
     this.projectileManager.step(dt);
@@ -433,10 +532,19 @@ export class GameRoomEngine {
       this.emitEvent('combat:impacts', { impacts });
       for (const imp of impacts) {
         for (const kill of imp.kills) {
+          const kTeam = this.teamManager.getTeam(kill.killerTeamId);
           if (kill.isBoss || kill.isMythical) {
-            const kTeam = this.teamManager.getTeam(kill.killerTeamId);
             const label = kill.isBoss ? 'BOSS' : 'SINH VẬT HUYỀN THOẠI';
             this.adminManager.log('match', `${kTeam.name} hạ gục ${label} (+${kill.reward} điểm)!`);
+          }
+          if (kill.perkGranted && kill.perkGranted !== 'none') {
+            const perkLabel = BOSS_PERK_LABELS[kill.perkGranted] || kill.perkGranted;
+            this.adminManager.log('match', `${kTeam.name} nhận quyền lợi đặc biệt: ${perkLabel}!`);
+            this.emitEvent('team:perk_granted', {
+              teamId: kill.killerTeamId,
+              perk: kill.perkGranted,
+              label: perkLabel,
+            });
           }
           this.checkMilestonesAfterGain(kill.killerTeamId, prevBalances[kill.killerTeamId]);
         }
@@ -465,6 +573,14 @@ export class GameRoomEngine {
     if (found) found.status = 'used';
   }
 
+  private cloneFishEvents(): FishEventsState {
+    return {
+      circleSwarm: { ...this.fishManager.events.circleSwarm },
+      bossWave: { ...this.fishManager.events.bossWave },
+      toxicEvent: { ...this.fishManager.events.toxicEvent },
+    };
+  }
+
   public getSnapshot(): RoomSnapshot {
     return {
       roomId: this.roomId,
@@ -474,6 +590,7 @@ export class GameRoomEngine {
       bossWarningTimer: this.fishManager.bossWarningTimer,
       bossBannerText: this.fishManager.bossBannerText,
       fishStorm: { ...this.fishManager.storm },
+      fishEvents: this.cloneFishEvents(),
       config: this.config,
       teams: this.teamManager.teams,
       fishes: this.fishManager.fishes,

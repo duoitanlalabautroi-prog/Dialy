@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Edit3, Eye, Play, Plus, Skull, Sparkles, Trash2, XCircle } from 'lucide-react';
 import {
   BEHAVIOR_PRESET_LABELS,
+  BOSS_PERK_LABELS,
   CREATURE_BASE_RADIUS,
   CREATURE_CATEGORY_LABELS,
   createDefaultCreatures,
 } from '../../engine/CreatureCatalog.ts';
 import type {
   BehaviorPreset,
+  BossPerkType,
   CreatureCategory,
   CreatureDefinition,
   FishEntity,
@@ -112,6 +114,13 @@ const LiveCreaturePreviewCanvas: React.FC<{ creature: CreatureDefinition }> = ({
       damageMultiplier: 1,
       schoolId: null,
       specialAbility: creature.specialAbility,
+      perk: creature.perk || 'none',
+      isToxic: false,
+      toxicPenalty: 25,
+      orbitMode: false,
+      orbitAngle: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
     };
 
     const draw = (now: number) => {
@@ -425,6 +434,11 @@ export const CreatureManagerTab: React.FC<CreatureManagerTabProps> = ({ client, 
                           MYTHICAL
                         </span>
                       )}
+                      {c.perk && c.perk !== 'none' && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-900/90 border border-amber-400/60 text-[10px] font-black text-amber-200">
+                          🎁 {BOSS_PERK_LABELS[c.perk]}
+                        </span>
+                      )}
                       {activeCount > 0 && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-900 text-[10px] font-black text-emerald-200">
                           Trên sân: {activeCount}
@@ -710,7 +724,25 @@ export const CreatureManagerTab: React.FC<CreatureManagerTabProps> = ({ client, 
                   <option value="weak_point">Điểm yếu mở giáp</option>
                 </select>
               </label>
-              <div className="flex flex-col justify-end gap-1 pb-1">
+              <label>
+                <span>Quyền lợi hạ gục</span>
+                <select
+                  value={editing.perk || 'none'}
+                  onChange={(e) =>
+                    setEditing({ ...editing, perk: e.target.value as BossPerkType })
+                  }
+                  className="w-full mt-0.5 px-2 py-1.5 rounded bg-slate-950 border border-slate-600 text-white"
+                >
+                  {(Object.entries(BOSS_PERK_LABELS) as Array<[BossPerkType, string]>).map(
+                    ([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    )
+                  )}
+                </select>
+              </label>
+              <div className="flex items-center gap-3 pt-2 col-span-2 sm:col-span-4">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"

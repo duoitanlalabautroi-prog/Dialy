@@ -20,7 +20,7 @@ import {
   VolumeX,
   Waves,
 } from 'lucide-react';
-import { AdminManager } from '../../engine/AdminManager.ts';
+import { AdminManager, WEAPON_LEVELS } from '../../engine/AdminManager.ts';
 import type { FishResetMode } from '../../engine/FishManager.ts';
 import type {
   FishTier,
@@ -28,6 +28,7 @@ import type {
   QuestionDifficulty,
   QuestionType,
   QuizQuestion,
+  QuizWrongPenaltyMode,
   RoomSnapshot,
   TeamId,
   TeamState,
@@ -402,7 +403,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           snap.bullets,
           snap.bombsInFlight,
           snap.fishStorm.active,
-          snap.inkClouds || []
+          snap.inkClouds || [],
+          snap.fishEvents
         );
         ctx.drawImage(sceneC, 0, 0);
         cannon.renderCannons(
@@ -988,6 +990,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
+                {/* 3 Special Fish Events */}
+                <div className="p-3 rounded-xl bg-[#051a22] border border-fuchsia-500/40 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-sm text-fuchsia-200">
+                      Sự Kiện Cá Đặc Biệt (3 Sự Kiện Mới)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => client.send('admin:event_stop_all', {})}
+                      className="px-2 py-0.5 rounded bg-slate-800 border border-slate-500 text-[10px] font-bold text-slate-200 cursor-pointer"
+                    >
+                      Dừng sự kiện
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      data-testid="btn-event-circle-swarm"
+                      type="button"
+                      disabled={snapshot.phase !== 'playing'}
+                      onClick={() => client.send('admin:event_circle_swarm', { durationSec: 18 })}
+                      className="py-2 px-3 rounded-xl bg-sky-900/90 border border-sky-400 text-sky-100 text-xs font-extrabold text-left flex justify-between items-center disabled:opacity-45 cursor-pointer"
+                    >
+                      <span>🌀 1. CÁ VÒNG TRÒN (Tâm đại dương)</span>
+                      <span className="font-led text-[10px] text-sky-200">
+                        {snapshot.fishEvents?.circleSwarm?.active
+                          ? `${Math.ceil(snapshot.fishEvents.circleSwarm.remainingSec)}s`
+                          : '18s'}
+                      </span>
+                    </button>
+                    <button
+                      data-testid="btn-event-boss-wave"
+                      type="button"
+                      disabled={snapshot.phase !== 'playing'}
+                      onClick={() => client.send('admin:event_boss_wave', { durationSec: 20 })}
+                      className="py-2 px-3 rounded-xl bg-purple-900/90 border border-purple-400 text-purple-100 text-xs font-extrabold text-left flex justify-between items-center disabled:opacity-45 cursor-pointer"
+                    >
+                      <span>🌊 2. LÀN SÓNG BOSS (Từ 1 phía)</span>
+                      <span className="font-led text-[10px] text-purple-200">
+                        {snapshot.fishEvents?.bossWave?.active
+                          ? `${Math.ceil(snapshot.fishEvents.bossWave.remainingSec)}s`
+                          : 'Tất cả Boss'}
+                      </span>
+                    </button>
+                    <button
+                      data-testid="btn-event-toxic-fish"
+                      type="button"
+                      disabled={snapshot.phase !== 'playing'}
+                      onClick={() =>
+                        client.send('admin:event_toxic_fish', { durationSec: 18, penalty: 25 })
+                      }
+                      className="py-2 px-3 rounded-xl bg-lime-950/90 border border-lime-400 text-lime-200 text-xs font-extrabold text-left flex justify-between items-center disabled:opacity-45 cursor-pointer"
+                    >
+                      <span>☠️ 3. CÁ ĐỘC (Trừ điểm nếu bắn trúng)</span>
+                      <span className="font-led text-[10px] text-lime-300">
+                        {snapshot.fishEvents?.toxicEvent?.active
+                          ? `${Math.ceil(snapshot.fishEvents.toxicEvent.remainingSec)}s`
+                          : '-25 điểm'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Fish Reset Controls */}
                 <div className="p-3 rounded-xl bg-[#051a22] border border-amber-500/40 space-y-2">
                   <div className="font-extrabold text-sm text-amber-200 flex items-center gap-1.5">
@@ -1127,6 +1191,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </label>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs p-2.5 rounded-xl bg-[#051820] border border-cyan-500/40">
+                  <label className="flex items-center gap-1.5 cursor-pointer font-bold text-cyan-200">
+                    <input
+                      data-testid="checkbox-all-teams-quiz"
+                      type="checkbox"
+                      checked={Boolean(snapshot.config.quiz.allTeamsRaceMode)}
+                      onChange={(e) =>
+                        saveConfigPatch({
+                          quiz: { ...snapshot.config.quiz, allTeamsRaceMode: e.target.checked },
+                        })
+                      }
+                    />
+                    <span>Đua toàn bộ {activeTeamCount} đội cùng lúc</span>
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-300 font-bold">Phạt khi sai</span>
+                    <select
+                      data-testid="select-quiz-wrong-penalty"
+                      value={snapshot.config.quiz.wrongPenaltyMode || 'deduct'}
+                      onChange={(e) =>
+                        saveConfigPatch({
+                          quiz: {
+                            ...snapshot.config.quiz,
+                            wrongPenaltyMode: e.target.value as QuizWrongPenaltyMode,
+                          },
+                        })
+                      }
+                      className="w-full mt-0.5 px-2 py-1 rounded bg-slate-950 border border-slate-600 text-white"
+                    >
+                      <option value="deduct">Trừ điểm ({snapshot.config.quiz.wrongPenaltyPoints}đ)</option>
+                      <option value="stun">Choáng ({snapshot.config.quiz.wrongStunDurationSec}s)</option>
+                      <option value="both">Cả trừ điểm & choáng</option>
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="block">
+                      <span className="text-slate-300">Điểm trừ</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        value={draftConfig.quiz.wrongPenaltyPoints ?? 20}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) || 0;
+                          setDraftConfig({
+                            ...draftConfig,
+                            quiz: { ...draftConfig.quiz, wrongPenaltyPoints: val },
+                          });
+                        }}
+                        onBlur={() => saveConfigPatch({ quiz: draftConfig.quiz })}
+                        className="w-full mt-0.5 px-2 py-1 rounded bg-slate-950 border border-slate-600 font-led"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-slate-300">Choáng (s)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={draftConfig.quiz.wrongStunDurationSec ?? 4}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) || 0;
+                          setDraftConfig({
+                            ...draftConfig,
+                            quiz: { ...draftConfig.quiz, wrongStunDurationSec: val },
+                          });
+                        }}
+                        onBlur={() => saveConfigPatch({ quiz: draftConfig.quiz })}
+                        className="w-full mt-0.5 px-2 py-1 rounded bg-slate-950 border border-slate-600 font-led"
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="flex flex-wrap gap-3 text-xs">
                     <label className="flex items-center gap-1.5 cursor-pointer">
@@ -1167,6 +1305,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         questionId: presentQId || undefined,
                         teamId: presentTeamId,
                         milestoneValue: 0,
+                        allTeamsMode: Boolean(snapshot.config.quiz.allTeamsRaceMode),
                       })
                     }
                     className="btn-gold-arcade px-5 py-2 rounded-xl text-sm disabled:opacity-45 cursor-pointer"
@@ -1659,9 +1798,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </label>
               </div>
 
-              {/* 3. Weapons Lv 1-4 */}
+              {/* 3. Weapons Lv 1-6 */}
               <div className="modal-ocean-card rounded-2xl p-4 space-y-2 text-xs">
-                <h3 className="font-black text-sm text-amber-200">Vũ khí Level 1–4</h3>
+                <h3 className="font-black text-sm text-amber-200">Vũ khí Level 1–6</h3>
                 <div className="grid grid-cols-5 gap-1.5 font-bold text-slate-400">
                   <span>Cấp</span>
                   <span>Giá đạn</span>
@@ -1669,7 +1808,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>Hồi (s)</span>
                   <span>Bán kính lưới</span>
                 </div>
-                {([1, 2, 3, 4] as const).map((lvl) => (
+                {WEAPON_LEVELS.map((lvl) => (
                   <div key={lvl} className="grid grid-cols-5 gap-1.5 items-center">
                     <span className="font-black text-amber-300">LV{lvl}</span>
                     <input

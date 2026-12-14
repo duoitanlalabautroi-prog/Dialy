@@ -733,9 +733,43 @@ export function drawCreatureSprite(
     }
   }
 
+  // Toxic fish pulsing neon-green/purple biohazard aura
+  if (!f.dead && f.isToxic) {
+    ctx.save();
+    const pulseR = r * (1.26 + Math.sin(f.phase * 12) * 0.1);
+    ctx.fillStyle = 'rgba(132, 204, 22, 0.22)';
+    ctx.strokeStyle = '#a3e635';
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   ctx.restore();
 
-  // HP Bar & Status Tag (upright)
+  // Toxic Fish upright warning tag
+  if (!f.dead && f.isToxic) {
+    ctx.save();
+    ctx.font = '900 11px sans-serif';
+    ctx.textAlign = 'center';
+    const wy = drawY - r - 24;
+    ctx.fillStyle = 'rgba(20, 83, 45, 0.92)';
+    ctx.strokeStyle = '#bef264';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(drawX - 42, wy - 10, 84, 18, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d9f99d';
+    ctx.fillText(`☠️ ĐỘC -${f.toxicPenalty || 25}`, drawX, wy + 2.5);
+    ctx.restore();
+  }
+
+  // HP Bar & Status / Perk Tag (upright)
   if (!f.dead && (f.isBoss || f.isMythical || f.tier === 5 || f.hp < f.maxHp || f.aiState === 'defending' || f.aiState === 'vulnerable')) {
     const barW = f.isBoss || f.tier === 5 ? 112 : f.isMythical ? 86 : 44;
     const barH = f.isBoss || f.tier === 5 ? 9 : 5;
@@ -770,6 +804,19 @@ export function drawCreatureSprite(
             ? 'ĐIỂM YẾU!'
             : 'CHUẨN BỊ DASH!';
       ctx.fillText(label, drawX, by - 5);
+    } else if (!f.isToxic && f.perk && f.perk !== 'none') {
+      const perkTag =
+        f.perk === 'bubble_shield'
+          ? '🛡️ KHIÊN 15s'
+          : f.perk === 'rapid_fire'
+            ? '⚡ TỐC ĐỘ 10s'
+            : f.perk === 'power_overdrive'
+              ? '🔥 MAX ĐẠN 5s'
+              : '👑 ×2 QUIZ';
+      ctx.font = '900 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(perkTag, drawX, by - 5);
     }
   }
 }

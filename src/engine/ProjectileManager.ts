@@ -1,5 +1,5 @@
 import { ARENA } from './types.ts';
-import type { BulletEntity, TeamId } from './types.ts';
+import type { BulletEntity, TeamId, WeaponLevel } from './types.ts';
 import type { FireCalculation } from './WeaponManager.ts';
 
 export class ProjectileManager {
@@ -13,7 +13,7 @@ export class ProjectileManager {
 
   public spawnFromFire(
     teamId: TeamId,
-    weaponLevel: 1 | 2 | 3 | 4,
+    weaponLevel: WeaponLevel,
     fire: FireCalculation
   ): BulletEntity | null {
     if (!fire.allowed) return null;
@@ -32,7 +32,8 @@ export class ProjectileManager {
       damage: fire.damage,
       netRadius: fire.netRadius,
       isSuper: fire.isSuper,
-      level: weaponLevel,
+      isOverdrive: fire.isOverdrive,
+      level: fire.effectiveLevel || weaponLevel,
     };
     this.bullets.push(bullet);
     return bullet;

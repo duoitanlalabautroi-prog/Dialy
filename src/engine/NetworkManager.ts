@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { WebSocket, WebSocketServer } from 'ws';
 import type { AuthManager } from '../server/AuthManager.ts';
-import { validateQuestionInput } from './AdminManager.ts';
+import { normalizeGameConfig, validateQuestionInput } from './AdminManager.ts';
 import { validateCreatureInput } from './CreatureCatalog.ts';
 import type { FishResetMode } from './FishManager.ts';
 import { GameRoomEngine } from './GameRoomEngine.ts';
@@ -79,7 +79,7 @@ export class NetworkManager {
     let room = this.rooms.get(cleanId);
     if (!room) {
       const savedConfig = this.persistence.loadConfig();
-      const cfg = savedConfig ? { ...savedConfig, roomId: cleanId } : undefined;
+      const cfg = savedConfig ? normalizeGameConfig(savedConfig, cleanId) : undefined;
       const questions = this.persistence.loadQuestions();
       room = new GameRoomEngine(cleanId, cfg, questions);
       this.rooms.set(cleanId, room);
@@ -247,6 +247,11 @@ export class NetworkManager {
               bossWarningTimer: room.fishManager.bossWarningTimer,
               bossBannerText: room.fishManager.bossBannerText,
               fishStorm: room.fishManager.storm,
+              fishEvents: {
+                circleSwarm: { ...room.fishManager.events.circleSwarm },
+                bossWave: { ...room.fishManager.events.bossWave },
+                toxicEvent: { ...room.fishManager.events.toxicEvent },
+              },
               inkClouds: room.fishManager.inkClouds,
               fishes: room.fishManager.fishes.map((f) => ({
                 id: f.id,
@@ -273,6 +278,9 @@ export class NetworkManager {
                 aiTimer: Math.round(f.aiTimer * 10) / 10,
                 damageMultiplier: f.damageMultiplier,
                 specialAbility: f.specialAbility,
+                perk: f.perk,
+                isToxic: f.isToxic,
+                toxicPenalty: f.toxicPenalty,
               })),
               bullets: room.projectileManager.bullets.map((b) => ({
                 id: b.id,
@@ -284,6 +292,7 @@ export class NetworkManager {
                 angle: b.angle,
                 radius: b.radius,
                 isSuper: b.isSuper,
+                isOverdrive: Boolean(b.isOverdrive),
                 level: b.level,
               })),
               bombsInFlight: room.combatManager.bombsInFlight,
@@ -298,6 +307,9 @@ export class NetworkManager {
                 superWeaponTimer: Math.round(t.superWeaponTimer * 10) / 10,
                 stunTimer: Math.round(t.stunTimer * 10) / 10,
                 protectionTimer: Math.round(t.protectionTimer * 10) / 10,
+                rapidFireTimer: Math.round(t.rapidFireTimer * 10) / 10,
+                powerOverdriveTimer: Math.round(t.powerOverdriveTimer * 10) / 10,
+                quizPriorityBuff: t.quizPriorityBuff,
                 attackCooldownTimer: Math.round(t.attackCooldownTimer * 10) / 10,
                 bombs: t.bombs,
                 fishCaught: t.fishCaught,
@@ -476,7 +488,14 @@ export class NetworkManager {
       switch (msg.type) {
         case 'team:input': {
           const rot = p.rotateDir === -1 ? -1 : p.rotateDir === 1 ? 1 : 0;
-          room.setTeamInput(tid, rot, Boolean(p.firing));
+          const aim = typeof p.angleOffset === 'number' && Number.isFinite(p.angleOffset) ? p.angleOffset : undefined;
+          room.setTeamInput(tid, rot, Boolean(p.firing), aim);
+          return;
+        }
+        case 'team:aim': {
+          if (typeof p.angleOffset === 'number' && Number.isFinite(p.angleOffset)) {
+            room.setTeamAim(tid, p.angleOffset);
+          }
           return;
         }
         case 'team:shoot': {
@@ -803,6 +822,21 @@ export class NetworkManager {
         case 'admin:storm_stop':
           room.stopFishStorm();
           return;
+        case 'admin:event_circle_swarm':
+          room.triggerCircleSwarm(typeof p.durationSec === 'number' ? p.durationSec : 18);
+          return;
+        case 'admin:event_boss_wave':
+          room.triggerBossWave(typeof p.durationSec === 'number' ? p.durationSec : 20);
+          return;
+        case 'admin:event_toxic_fish':
+          room.triggerToxicEvent(
+            typeof p.durationSec === 'number' ? p.durationSec : 18,
+            typeof p.penalty === 'number' ? p.penalty : 25
+          );
+          return;
+        case 'admin:event_stop_all':
+          room.stopAllFishEvents();
+          return;
         case 'admin:fish_reset': {
           const mode = (['quick', 'wave', 'full'].includes(p.mode)
             ? p.mode
@@ -818,7 +852,8 @@ export class NetworkManager {
             Number(p.milestoneValue || 0),
             typeof p.reward === 'number' ? p.reward : undefined,
             typeof p.timeLimitSec === 'number' ? p.timeLimitSec : undefined,
-            p.milestoneReqId
+            p.milestoneReqId,
+            typeof p.allTeamsMode === 'boolean' ? p.allTeamsMode : undefined
           );
           return;
         }

@@ -1,5 +1,5 @@
 import type { EconomyManager } from './EconomyManager.ts';
-import type { BulletEntity, FishEntity, GameConfig, TeamId, TeamState } from './types.ts';
+import type { BossPerkType, BulletEntity, FishEntity, GameConfig, TeamId, TeamState } from './types.ts';
 import { TEAM_PALETTES } from './types.ts';
 
 export interface FishKillEvent {
@@ -13,6 +13,15 @@ export interface FishKillEvent {
   droppedBomb: boolean;
   isBoss: boolean;
   isMythical: boolean;
+  perkGranted?: BossPerkType;
+}
+
+export interface ToxicHitEvent {
+  fishId: number;
+  x: number;
+  y: number;
+  teamId: TeamId;
+  penalty: number;
 }
 
 export interface NetImpactEvent {
@@ -23,6 +32,7 @@ export interface NetImpactEvent {
   color: string;
   isSuper: boolean;
   kills: FishKillEvent[];
+  toxicHits: ToxicHitEvent[];
 }
 
 export function circleIntersects(
@@ -59,6 +69,20 @@ export class CollisionManager {
     return { killed: false, hit: true };
   }
 
+  public applyPerkToTeam(team: TeamState, perk: BossPerkType): BossPerkType {
+    if (!perk || perk === 'none') return 'none';
+    if (perk === 'bubble_shield') {
+      team.protectionTimer = Math.max(team.protectionTimer, 15);
+    } else if (perk === 'rapid_fire') {
+      team.rapidFireTimer = Math.max(team.rapidFireTimer, 10);
+    } else if (perk === 'power_overdrive') {
+      team.powerOverdriveTimer = Math.max(team.powerOverdriveTimer, 5);
+    } else if (perk === 'quiz_priority') {
+      team.quizPriorityBuff = true;
+    }
+    return perk;
+  }
+
   public resolveBulletCollisions(
     bullets: BulletEntity[],
     fishes: FishEntity[],
@@ -84,6 +108,7 @@ export class CollisionManager {
       if (!hitFish) continue;
 
       const kills: FishKillEvent[] = [];
+      const toxicHits: ToxicHitEvent[] = [];
       const splashRadius = b.netRadius * 0.72;
 
       for (let j = 0; j < fishes.length; j++) {
@@ -93,14 +118,33 @@ export class CollisionManager {
         const inNet = isPrimary || circleIntersects(b.x, b.y, splashRadius, f.x, f.y, f.radius);
         if (!inNet) continue;
 
+        const attacker = teams[b.teamId];
+        if (f.isToxic && attacker) {
+          const penalty = economy.deductBalance(attacker, f.toxicPenalty || 25);
+          toxicHits.push({
+            fishId: f.id,
+            x: f.x,
+            y: f.y,
+            teamId: b.teamId,
+            penalty,
+          });
+        }
+
         const dmg = isPrimary ? b.damage : Math.max(1, Math.floor(b.damage * 0.65));
         const res = this.applyFishHit(f, dmg, b.teamId);
 
         if (res.killed) {
           const killer = teams[b.teamId];
-          const reward = economy.creditBalance(killer, f.reward);
-          killer.fishCaught += 1;
-          if (f.isBoss || f.tier === 5) killer.bossesKilled += 1;
+          const reward = f.isToxic ? 0 : economy.creditBalance(killer, f.reward);
+          if (!f.isToxic) {
+            killer.fishCaught += 1;
+            if (f.isBoss || f.tier === 5) killer.bossesKilled += 1;
+          }
+
+          let perkGranted: BossPerkType = 'none';
+          if (!f.isToxic && f.perk && f.perk !== 'none') {
+            perkGranted = this.applyPerkToTeam(killer, f.perk);
+          }
 
           // Record assist damage stats for non-killing contributors (never double-reward balance)
           for (const key of Object.keys(f.assistDamageByTeam)) {
@@ -111,10 +155,12 @@ export class CollisionManager {
           }
 
           let droppedBomb = false;
-          const dropChance = f.tier >= 3 ? config.combat.bombDropChance * 2 : config.combat.bombDropChance;
-          if (killer.bombs < config.combat.maxBombs && Math.random() < dropChance) {
-            killer.bombs += 1;
-            droppedBomb = true;
+          if (!f.isToxic) {
+            const dropChance = f.tier >= 3 ? config.combat.bombDropChance * 2 : config.combat.bombDropChance;
+            if (killer.bombs < config.combat.maxBombs && Math.random() < dropChance) {
+              killer.bombs += 1;
+              droppedBomb = true;
+            }
           }
 
           kills.push({
@@ -128,6 +174,7 @@ export class CollisionManager {
             droppedBomb,
             isBoss: Boolean(f.isBoss || f.tier === 5),
             isMythical: Boolean(f.isMythical),
+            perkGranted,
           });
         }
       }
@@ -141,6 +188,7 @@ export class CollisionManager {
         color: b.isSuper ? '#fde047' : pal.net,
         isSuper: b.isSuper,
         kills,
+        toxicHits,
       });
 
       bullets.splice(i, 1);

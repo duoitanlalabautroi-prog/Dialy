@@ -4,6 +4,7 @@ import type {
   BulletEntity,
   CreatureDefinition,
   FishEntity,
+  FishEventsState,
   FishStormState,
   FishTier,
   GameConfig,
@@ -24,6 +25,11 @@ export class FishManager {
     remainingSec: 0,
     cooldownSec: 45,
   };
+  public events: FishEventsState = {
+    circleSwarm: { active: false, remainingSec: 0 },
+    bossWave: { active: false, remainingSec: 0 },
+    toxicEvent: { active: false, remainingSec: 0 },
+  };
   private nextFishId = 1;
   private nextInkId = 1;
   private nextSchoolId = 1;
@@ -41,6 +47,11 @@ export class FishManager {
       active: false,
       remainingSec: 0,
       cooldownSec: config.fishStorm.cooldownBetweenSec,
+    };
+    this.events = {
+      circleSwarm: { active: false, remainingSec: 0 },
+      bossWave: { active: false, remainingSec: 0 },
+      toxicEvent: { active: false, remainingSec: 0 },
     };
     if (seedOcean) {
       this.seedInitialOcean(config);
@@ -107,6 +118,133 @@ export class FishManager {
     this.storm.cooldownSec = config.fishStorm.cooldownBetweenSec;
   }
 
+  public startCircleSwarm(config: GameConfig, durationSec = 18): void {
+    this.events.circleSwarm = { active: true, remainingSec: Math.max(8, durationSec) };
+    const all = this.getCreatures(config);
+    let bossPool = all.filter((c) => c.enabled && (c.isBoss || c.tier === 5));
+    if (bossPool.length === 0) {
+      bossPool = createDefaultCreatures().filter((c) => c.isBoss || c.tier === 5);
+    }
+    const bossDef = this.pickWeighted(bossPool) || bossPool[0];
+    if (bossDef) {
+      const fromLeft = Math.random() < 0.5;
+      const boss = this.createFishFromDef(
+        bossDef,
+        config,
+        fromLeft ? -90 : ARENA.WIDTH + 90,
+        ARENA.HEIGHT / 2,
+        fromLeft ? 1 : -1,
+        0,
+        null,
+        false
+      );
+      boss.orbitMode = true;
+      boss.orbitRadius = 92;
+      boss.orbitAngle = fromLeft ? Math.PI : 0;
+      boss.orbitSpeed = 1.85;
+      this.fishes.push(boss);
+    }
+
+    let smallPool = all.filter((c) => c.enabled && !c.isBoss && !c.isMythical && c.tier <= 2);
+    if (smallPool.length === 0) {
+      smallPool = createDefaultCreatures().filter((c) => !c.isBoss && c.tier <= 2);
+    }
+    const totalSmall = 12;
+    for (let i = 0; i < totalSmall; i++) {
+      const def = smallPool[i % smallPool.length];
+      const side = i % 4;
+      let startX = ARENA.WIDTH / 2;
+      let startY = ARENA.HEIGHT / 2;
+      let dir: 1 | -1 = 1;
+      if (side === 0) {
+        startX = -50;
+        startY = ARENA.PLAY_TOP + 80 + ((i * 73) % (ARENA.PLAY_BOTTOM - ARENA.PLAY_TOP - 160));
+        dir = 1;
+      } else if (side === 1) {
+        startX = ARENA.WIDTH + 50;
+        startY = ARENA.PLAY_TOP + 80 + ((i * 97) % (ARENA.PLAY_BOTTOM - ARENA.PLAY_TOP - 160));
+        dir = -1;
+      } else if (side === 2) {
+        startX = 160 + ((i * 190) % (ARENA.WIDTH - 320));
+        startY = ARENA.PLAY_TOP - 40;
+        dir = startX < ARENA.WIDTH / 2 ? 1 : -1;
+      } else {
+        startX = 160 + ((i * 210) % (ARENA.WIDTH - 320));
+        startY = ARENA.PLAY_BOTTOM + 40;
+        dir = startX < ARENA.WIDTH / 2 ? 1 : -1;
+      }
+      const f = this.createFishFromDef(def, config, startX, startY, dir, i * 0.4, null, true);
+      f.orbitMode = true;
+      f.orbitAngle = (i / totalSmall) * Math.PI * 2;
+      f.orbitRadius = 158 + (i % 3) * 46;
+      f.orbitSpeed = (i % 2 === 0 ? 1 : -1) * (2.25 + (i % 3) * 0.25);
+      this.fishes.push(f);
+    }
+
+    this.bossWarningTimer = 4.2;
+    this.bossBannerText = '🌀 SỰ KIỆN CÁ VÒNG TRÒN — BƠI XOÁY TÂM ĐẠI DƯƠNG!';
+  }
+
+  public startBossWave(config: GameConfig, durationSec = 20): void {
+    this.events.bossWave = { active: true, remainingSec: Math.max(8, durationSec) };
+    const all = this.getCreatures(config);
+    let bosses = all.filter((c) => c.enabled && (c.isBoss || c.tier === 5));
+    if (bosses.length === 0) {
+      bosses = createDefaultCreatures().filter((c) => c.isBoss || c.tier === 5);
+    }
+    const fromLeft = Math.random() < 0.5;
+    const dir: 1 | -1 = fromLeft ? 1 : -1;
+    const safeTop = ARENA.PLAY_TOP + 95;
+    const safeBottom = ARENA.PLAY_BOTTOM - 95;
+    const span = Math.max(80, safeBottom - safeTop);
+
+    bosses.forEach((def, idx) => {
+      const scale = def.sizeScale * (config.bossSizeScale || 1);
+      const radius = (CREATURE_BASE_RADIUS[def.visualKind] || 68) * scale;
+      const staggerX = (idx % 2) * 95 + Math.floor(idx / 2) * 125;
+      const x = fromLeft ? -radius - 45 - staggerX : ARENA.WIDTH + radius + 45 + staggerX;
+      const ratio = bosses.length === 1 ? 0.5 : idx / (bosses.length - 1);
+      const y = safeTop + ratio * span;
+      const boss = this.createFishFromDef(def, config, x, y, dir, idx * 0.6, null, false);
+      this.fishes.push(boss);
+    });
+
+    this.bossWarningTimer = 4.2;
+    this.bossBannerText = '🌊 LÀN SÓNG BOSS KHỔNG LỒ ĐANG TRÀN VÀO TỪ MỘT PHÍA!';
+  }
+
+  public startToxicEvent(config: GameConfig, durationSec = 18, penalty = 25): void {
+    this.events.toxicEvent = { active: true, remainingSec: Math.max(8, durationSec) };
+    const safeCandidates = this.fishes.filter((f) => !f.dead && !f.isBoss && !f.isMythical && f.tier < 5);
+    if (safeCandidates.length < 6) {
+      for (let i = 0; i < 3; i++) {
+        this.spawnWave(config, false, false);
+      }
+    }
+    const pool = this.fishes.filter((f) => !f.dead && !f.isBoss && !f.isMythical && f.tier < 5);
+    const targetCount = Math.max(4, Math.ceil(pool.length * 0.4));
+    let infected = 0;
+    for (let i = 0; i < pool.length && infected < targetCount; i++) {
+      if (i % 2 === 0 || infected < 4) {
+        pool[i].isToxic = true;
+        pool[i].toxicPenalty = penalty;
+        infected++;
+      }
+    }
+    this.bossWarningTimer = 4.2;
+    this.bossBannerText = `☠️ CẢNH BÁO CÁ ĐỘC — TRÁNH BẮN TRÚNG (-${penalty} ĐIỂM)!`;
+  }
+
+  public stopAllEvents(): void {
+    this.events.circleSwarm = { active: false, remainingSec: 0 };
+    this.events.bossWave = { active: false, remainingSec: 0 };
+    this.events.toxicEvent = { active: false, remainingSec: 0 };
+    for (const f of this.fishes) {
+      f.orbitMode = false;
+      f.isToxic = false;
+    }
+  }
+
   public resetFishes(mode: FishResetMode, config: GameConfig): number {
     this.fishes = [];
     this.inkClouds = [];
@@ -128,6 +266,7 @@ export class FishManager {
         remainingSec: 0,
         cooldownSec: config.fishStorm.cooldownBetweenSec,
       };
+      this.stopAllEvents();
       this.seedInitialOcean(config);
       for (let i = 0; i < 3; i++) {
         this.spawnWave(config, false, false);
@@ -320,16 +459,48 @@ export class FishManager {
     dt: number,
     config: GameConfig,
     bullets: BulletEntity[] = []
-  ): { bossSpawned: boolean; mermaidSpawned: boolean; stormStarted: boolean; stormEnded: boolean } {
+  ): {
+    bossSpawned: boolean;
+    mermaidSpawned: boolean;
+    stormStarted: boolean;
+    stormEnded: boolean;
+    eventsChanged: boolean;
+  } {
     let bossSpawned = false;
     let mermaidSpawned = false;
     let stormStarted = false;
     let stormEnded = false;
+    let eventsChanged = false;
 
     if (this.bossWarningTimer > 0) {
       this.bossWarningTimer = Math.max(0, this.bossWarningTimer - dt);
       if (this.bossWarningTimer === 0) {
         this.bossBannerText = '';
+      }
+    }
+
+    // Special fish events lifecycle
+    if (this.events.circleSwarm.active) {
+      this.events.circleSwarm.remainingSec -= dt;
+      if (this.events.circleSwarm.remainingSec <= 0) {
+        this.events.circleSwarm = { active: false, remainingSec: 0 };
+        for (const f of this.fishes) f.orbitMode = false;
+        eventsChanged = true;
+      }
+    }
+    if (this.events.bossWave.active) {
+      this.events.bossWave.remainingSec -= dt;
+      if (this.events.bossWave.remainingSec <= 0) {
+        this.events.bossWave = { active: false, remainingSec: 0 };
+        eventsChanged = true;
+      }
+    }
+    if (this.events.toxicEvent.active) {
+      this.events.toxicEvent.remainingSec -= dt;
+      if (this.events.toxicEvent.remainingSec <= 0) {
+        this.events.toxicEvent = { active: false, remainingSec: 0 };
+        for (const f of this.fishes) f.isToxic = false;
+        eventsChanged = true;
       }
     }
 
@@ -414,6 +585,27 @@ export class FishManager {
         if (f.koTimer >= 0.34) {
           this.fishes.splice(i, 1);
         }
+        continue;
+      }
+
+      if (f.orbitMode) {
+        const cx = ARENA.WIDTH / 2;
+        const cy = ARENA.HEIGHT / 2;
+        f.orbitAngle += f.orbitSpeed * dt;
+        const targetX = cx + Math.cos(f.orbitAngle) * f.orbitRadius;
+        const targetY = cy + Math.sin(f.orbitAngle) * f.orbitRadius;
+        const dx = targetX - f.x;
+        const dy = targetY - f.y;
+        const dist = Math.hypot(dx, dy);
+        const pull = Math.min(1, dt * 4.5);
+        const stepX = dx * pull;
+        const stepY = dy * pull;
+        if (dist > 0.5) {
+          f.vx = stepX / Math.max(0.016, dt);
+          f.vy = stepY / Math.max(0.016, dt);
+        }
+        f.x += stepX;
+        f.y += stepY;
         continue;
       }
 
@@ -618,12 +810,12 @@ export class FishManager {
         if (f.vy > 0) f.vy = -Math.abs(f.vy) * 0.8;
       }
 
-      if (f.x < -270 || f.x > ARENA.WIDTH + 270) {
+      if (f.x < -380 || f.x > ARENA.WIDTH + 380) {
         this.fishes.splice(i, 1);
       }
     }
 
-    return { bossSpawned, mermaidSpawned, stormStarted, stormEnded };
+    return { bossSpawned, mermaidSpawned, stormStarted, stormEnded, eventsChanged };
   }
 
   private spawnInkCloud(x: number, y: number): void {
@@ -712,6 +904,13 @@ export class FishManager {
       damageMultiplier: 1,
       schoolId,
       specialAbility: def.specialAbility,
+      perk: def.perk || 'none',
+      isToxic: this.events.toxicEvent.active && !isBoss && !def.isMythical && Math.random() < 0.4,
+      toxicPenalty: 25,
+      orbitMode: false,
+      orbitAngle: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
     };
   }
 

@@ -11,15 +11,44 @@ export class QuizManager {
     question: QuizQuestion,
     config: GameConfig,
     customReward?: number,
-    customTimeSec?: number
+    customTimeSec?: number,
+    options?: { allTeamsMode?: boolean; teams?: TeamState[] }
   ): QuizSession {
     const timeLimit = customTimeSec || question.timeLimitSec || config.quiz.primaryTimeSec;
     const reward = customReward ?? config.quiz.correctReward;
+    const allTeamsMode =
+      options?.allTeamsMode !== undefined
+        ? options.allTeamsMode
+        : Boolean(config.quiz.allTeamsRaceMode);
+
+    let priorityTeamId: TeamId | null = null;
+    if (options?.teams) {
+      const activeCount = config.activeTeamCount ?? 4;
+      const triggerTeam = options.teams[triggerTeamId];
+      if (triggerTeam && triggerTeam.id < activeCount && triggerTeam.quizPriorityBuff) {
+        priorityTeamId = triggerTeam.id;
+        triggerTeam.quizPriorityBuff = false;
+      } else {
+        for (let i = 0; i < Math.min(activeCount, options.teams.length); i++) {
+          if (options.teams[i].quizPriorityBuff) {
+            priorityTeamId = options.teams[i].id;
+            options.teams[i].quizPriorityBuff = false;
+            break;
+          }
+        }
+      }
+    }
+
+    const priorityLockTimer =
+      allTeamsMode && priorityTeamId !== null
+        ? Math.max(0, config.quiz.priorityHeadStartSec ?? 3)
+        : 0;
+
     question.status = 'selected';
     this.activeQuiz = {
       id: 'quiz_' + this.seq++,
       triggerTeamId,
-      activeTeamId: triggerTeamId,
+      activeTeamId: allTeamsMode ? null : triggerTeamId,
       milestoneValue,
       reward,
       question: JSON.parse(JSON.stringify(question)) as QuizQuestion,
@@ -30,6 +59,10 @@ export class QuizManager {
       winnerTeamId: null,
       isCorrect: false,
       selectedOption: null,
+      allTeamsMode,
+      wrongTeams: [],
+      priorityTeamId,
+      priorityLockTimer,
     };
     return this.activeQuiz;
   }
@@ -61,12 +94,26 @@ export class QuizManager {
     teams: TeamState[],
     config: GameConfig,
     economy: EconomyManager
-  ): { outcome: 'CORRECT' | 'ENTER_STEAL' | 'FAILED_ALL' | 'IGNORED'; teamId?: TeamId; reward?: number } {
+  ): {
+    outcome: 'CORRECT' | 'ENTER_STEAL' | 'WRONG_CONTINUE' | 'FAILED_ALL' | 'IGNORED';
+    teamId?: TeamId;
+    reward?: number;
+    penaltySummary?: string;
+  } {
     const s = this.activeQuiz;
     if (!s || (s.phase !== 'QUIZ_ACTIVE' && s.phase !== 'STEAL_ANSWER')) {
       return { outcome: 'IGNORED' };
     }
-    if (s.activeTeamId !== teamId) return { outcome: 'IGNORED' };
+    const activeCount = config.activeTeamCount ?? 4;
+    if (teamId < 0 || teamId >= activeCount) return { outcome: 'IGNORED' };
+
+    if (s.allTeamsMode) {
+      if (s.wrongTeams.includes(teamId)) return { outcome: 'IGNORED' };
+      if (s.priorityLockTimer > 0 && s.priorityTeamId !== teamId) return { outcome: 'IGNORED' };
+    } else if (s.activeTeamId !== teamId) {
+      return { outcome: 'IGNORED' };
+    }
+
     if (optionIndex < 0 || optionIndex > 3) return { outcome: 'IGNORED' };
     if (s.eliminatedOptions.indexOf(optionIndex) !== -1) return { outcome: 'IGNORED' };
 
@@ -79,6 +126,9 @@ export class QuizManager {
     }
 
     s.eliminatedOptions.push(optionIndex);
+    if (s.allTeamsMode) {
+      return this.handleAllTeamsWrongAttempt(teamId, teams, config, economy);
+    }
     return this.handleWrongAttempt(config);
   }
 
@@ -88,12 +138,28 @@ export class QuizManager {
     teams: TeamState[],
     config: GameConfig,
     economy: EconomyManager
-  ): { outcome: 'SUBMITTED' | 'CORRECT' | 'ENTER_STEAL' | 'FAILED_ALL' | 'IGNORED' } {
+  ): {
+    outcome: 'SUBMITTED' | 'CORRECT' | 'ENTER_STEAL' | 'WRONG_CONTINUE' | 'FAILED_ALL' | 'IGNORED';
+    teamId?: TeamId;
+    reward?: number;
+    penaltySummary?: string;
+  } {
     const s = this.activeQuiz;
     if (!s || (s.phase !== 'QUIZ_ACTIVE' && s.phase !== 'STEAL_ANSWER')) {
       return { outcome: 'IGNORED' };
     }
-    if (s.activeTeamId !== teamId) return { outcome: 'IGNORED' };
+    const activeCount = config.activeTeamCount ?? 4;
+    if (teamId < 0 || teamId >= activeCount) return { outcome: 'IGNORED' };
+
+    if (s.allTeamsMode) {
+      if (s.wrongTeams.includes(teamId)) return { outcome: 'IGNORED' };
+      if (s.priorityLockTimer > 0 && s.priorityTeamId !== teamId) return { outcome: 'IGNORED' };
+      if (s.paused && s.activeTeamId !== null && s.activeTeamId !== teamId) {
+        return { outcome: 'IGNORED' };
+      }
+    } else if (s.activeTeamId !== teamId) {
+      return { outcome: 'IGNORED' };
+    }
 
     const clean = answerText.trim();
     if (!clean) return { outcome: 'IGNORED' };
@@ -104,10 +170,14 @@ export class QuizManager {
       if (clean.toLowerCase() === expected) {
         return this.markCorrect(teams[teamId], config, economy);
       }
+      if (s.allTeamsMode) {
+        return this.handleAllTeamsWrongAttempt(teamId, teams, config, economy);
+      }
       return this.handleWrongAttempt(config);
     }
 
-    // In Admin judge/self-grade mode, pause timer awaiting Admin confirmation
+    // In Admin judge/self-grade mode, lock submitting team & pause timer awaiting Admin confirmation
+    s.activeTeamId = teamId;
     s.paused = true;
     return { outcome: 'SUBMITTED' };
   }
@@ -117,20 +187,32 @@ export class QuizManager {
     teams: TeamState[],
     config: GameConfig,
     economy: EconomyManager
-  ): { outcome: 'CORRECT' | 'ENTER_STEAL' | 'FAILED_ALL' | 'IGNORED'; teamId?: TeamId } {
+  ): {
+    outcome: 'CORRECT' | 'ENTER_STEAL' | 'WRONG_CONTINUE' | 'FAILED_ALL' | 'IGNORED';
+    teamId?: TeamId;
+    reward?: number;
+    penaltySummary?: string;
+  } {
     const s = this.activeQuiz;
     if (!s || s.activeTeamId === null || s.phase === 'RESOLVED') return { outcome: 'IGNORED' };
     if (isCorrect) {
       return this.markCorrect(teams[s.activeTeamId], config, economy);
+    }
+    if (s.allTeamsMode) {
+      const penalizedTeamId = s.activeTeamId;
+      s.activeTeamId = null;
+      s.paused = false;
+      return this.handleAllTeamsWrongAttempt(penalizedTeamId, teams, config, economy);
     }
     return this.handleWrongAttempt(config);
   }
 
   public claimSteal(teamId: TeamId, config: GameConfig): boolean {
     const s = this.activeQuiz;
-    if (!s || s.phase !== 'STEAL_PHASE') return false;
+    if (!s || s.allTeamsMode || s.phase !== 'STEAL_PHASE') return false;
     if (teamId === s.triggerTeamId) return false;
-    if (teamId < 0 || teamId > 3) return false;
+    const activeCount = config.activeTeamCount ?? 4;
+    if (teamId < 0 || teamId >= activeCount) return false;
     s.activeTeamId = teamId;
     s.phase = 'STEAL_ANSWER';
     s.timer = config.quiz.stealAnswerTimeSec;
@@ -147,18 +229,27 @@ export class QuizManager {
     const s = this.activeQuiz;
     if (!s || s.paused || s.phase === 'RESOLVED') return { event: 'NONE' };
 
+    if (s.priorityLockTimer > 0) {
+      s.priorityLockTimer = Math.max(0, s.priorityLockTimer - dt);
+    }
+
     s.timer -= dt;
     if (s.timer > 0) return { event: 'NONE' };
 
     s.timer = 0;
-    if (s.phase === 'QUIZ_ACTIVE') {
+    if (s.phase === 'QUIZ_ACTIVE' && !s.allTeamsMode) {
       s.phase = 'STEAL_PHASE';
       s.timer = config.quiz.stealClaimTimeSec;
       s.activeTeamId = null;
       return { event: 'ENTER_STEAL' };
     }
 
-    if (s.phase === 'STEAL_ANSWER' && s.activeTeamId !== null && config.quiz.stealNoAnswerPenalty > 0) {
+    if (
+      !s.allTeamsMode &&
+      s.phase === 'STEAL_ANSWER' &&
+      s.activeTeamId !== null &&
+      config.quiz.stealNoAnswerPenalty > 0
+    ) {
       economy.deductBalance(teams[s.activeTeamId], config.quiz.stealNoAnswerPenalty);
     }
 
@@ -180,14 +271,62 @@ export class QuizManager {
     economy: EconomyManager
   ): { outcome: 'CORRECT'; teamId: TeamId; reward: number } {
     const s = this.activeQuiz!;
-    const added = economy.creditBalance(answeringTeam, s.reward);
+    const effectiveReward = s.priorityTeamId === answeringTeam.id ? s.reward * 2 : s.reward;
+    s.reward = effectiveReward;
+    const added = economy.creditBalance(answeringTeam, effectiveReward);
     answeringTeam.correctAnswers += 1;
     answeringTeam.superWeaponTimer = config.superWeaponDurationSec;
     s.phase = 'RESOLVED';
     s.paused = false;
+    s.priorityLockTimer = 0;
     s.winnerTeamId = answeringTeam.id;
     s.isCorrect = true;
     return { outcome: 'CORRECT', teamId: answeringTeam.id, reward: added };
+  }
+
+  private handleAllTeamsWrongAttempt(
+    teamId: TeamId,
+    teams: TeamState[],
+    config: GameConfig,
+    economy: EconomyManager
+  ): { outcome: 'WRONG_CONTINUE' | 'FAILED_ALL'; penaltySummary: string } {
+    const s = this.activeQuiz!;
+    if (!s.wrongTeams.includes(teamId)) {
+      s.wrongTeams.push(teamId);
+    }
+    if (s.priorityTeamId === teamId) {
+      s.priorityLockTimer = 0;
+    }
+
+    const team = teams[teamId];
+    const mode = config.quiz.wrongPenaltyMode || 'deduct';
+    const parts: string[] = [];
+
+    if ((mode === 'deduct' || mode === 'both') && (config.quiz.wrongPenaltyPoints ?? 0) > 0 && team) {
+      const deducted = economy.deductBalance(team, config.quiz.wrongPenaltyPoints);
+      parts.push(`-${deducted} điểm`);
+    }
+    if ((mode === 'stun' || mode === 'both') && (config.quiz.wrongStunDurationSec ?? 0) > 0 && team) {
+      const stunSec = config.quiz.wrongStunDurationSec;
+      team.stunTimer = Math.max(team.stunTimer, stunSec);
+      parts.push(`choáng ${stunSec}s`);
+    }
+
+    const summary = `${team?.name || `Đội ${teamId + 1}`} trả lời sai${
+      parts.length > 0 ? ` (${parts.join(' & ')})` : ''
+    }`;
+    s.penaltySummary = summary;
+
+    const activeCount = config.activeTeamCount ?? 4;
+    if (s.wrongTeams.length >= activeCount) {
+      s.phase = 'RESOLVED';
+      s.paused = false;
+      s.winnerTeamId = null;
+      s.isCorrect = false;
+      return { outcome: 'FAILED_ALL', penaltySummary: summary };
+    }
+
+    return { outcome: 'WRONG_CONTINUE', penaltySummary: summary };
   }
 
   private handleWrongAttempt(config: GameConfig): { outcome: 'ENTER_STEAL' | 'FAILED_ALL' } {

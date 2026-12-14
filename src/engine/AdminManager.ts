@@ -8,7 +8,10 @@ import type {
   QuestionDifficulty,
   QuestionStatus,
   QuizQuestion,
+  WeaponLevel,
 } from './types.ts';
+
+export const WEAPON_LEVELS: WeaponLevel[] = [1, 2, 3, 4, 5, 6];
 
 export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
   return {
@@ -20,10 +23,10 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
     maxFishes: 26,
     spawnIntervalSec: 1.15,
     bossIntervalSec: 30,
-    bossHp: 750,
+    bossHp: 1150,
     bossReward: 400,
-    bossSizeScale: 1.0,
-    superWeaponDamage: 320,
+    bossSizeScale: 1.15,
+    superWeaponDamage: 560,
     superWeaponCost: 12,
     superWeaponFreeFire: false,
     superWeaponDurationSec: 8,
@@ -32,19 +35,21 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
     teamNames: ['Đội Đỏ', 'Đội Xanh Dương', 'Đội Vàng', 'Đội Xanh Lá'],
     teamAutoSweep: [false, false, false, false],
     weapons: {
-      1: { level: 1, cost: 1, damage: 10, speed: 820, cooldown: 0.22, netRadius: 48, bulletRadius: 7 },
-      2: { level: 2, cost: 4, damage: 45, speed: 880, cooldown: 0.28, netRadius: 68, bulletRadius: 9 },
-      3: { level: 3, cost: 8, damage: 110, speed: 940, cooldown: 0.36, netRadius: 90, bulletRadius: 12 },
-      4: { level: 4, cost: 16, damage: 280, speed: 1020, cooldown: 0.45, netRadius: 118, bulletRadius: 15 },
+      1: { level: 1, cost: 1, damage: 12, speed: 820, cooldown: 0.22, netRadius: 48, bulletRadius: 7 },
+      2: { level: 2, cost: 3, damage: 38, speed: 870, cooldown: 0.25, netRadius: 64, bulletRadius: 9 },
+      3: { level: 3, cost: 6, damage: 90, speed: 920, cooldown: 0.30, netRadius: 82, bulletRadius: 11 },
+      4: { level: 4, cost: 12, damage: 190, speed: 980, cooldown: 0.36, netRadius: 102, bulletRadius: 14 },
+      5: { level: 5, cost: 20, damage: 340, speed: 1050, cooldown: 0.42, netRadius: 124, bulletRadius: 17 },
+      6: { level: 6, cost: 32, damage: 560, speed: 1120, cooldown: 0.48, netRadius: 148, bulletRadius: 20 },
     },
     fishTiers: {
       1: {
         tier: 1,
         label: 'Tier 1 — Nhỏ',
-        hpMin: 10,
-        hpMax: 20,
-        sizeScale: 1.0,
-        reward: 20,
+        hpMin: 18,
+        hpMax: 30,
+        sizeScale: 1.2,
+        reward: 8,
         speedMin: 96,
         speedMax: 148,
         spawnWeight: 38,
@@ -53,10 +58,10 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
       2: {
         tier: 2,
         label: 'Tier 2 — Trung bình',
-        hpMin: 40,
-        hpMax: 60,
-        sizeScale: 1.0,
-        reward: 50,
+        hpMin: 60,
+        hpMax: 95,
+        sizeScale: 1.22,
+        reward: 22,
         speedMin: 72,
         speedMax: 108,
         spawnWeight: 30,
@@ -65,10 +70,10 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
       3: {
         tier: 3,
         label: 'Tier 3 — Lớn',
-        hpMin: 100,
-        hpMax: 150,
-        sizeScale: 1.08,
-        reward: 100,
+        hpMin: 155,
+        hpMax: 235,
+        sizeScale: 1.28,
+        reward: 50,
         speedMin: 52,
         speedMax: 84,
         spawnWeight: 20,
@@ -77,10 +82,10 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
       4: {
         tier: 4,
         label: 'Tier 4 — Rất lớn',
-        hpMin: 250,
-        hpMax: 350,
-        sizeScale: 1.18,
-        reward: 200,
+        hpMin: 360,
+        hpMax: 520,
+        sizeScale: 1.36,
+        reward: 110,
         speedMin: 42,
         speedMax: 66,
         spawnWeight: 12,
@@ -89,9 +94,9 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
       5: {
         tier: 5,
         label: 'Tier 5 — Boss',
-        hpMin: 600,
-        hpMax: 900,
-        sizeScale: 1.0,
+        hpMin: 950,
+        hpMax: 1400,
+        sizeScale: 1.2,
         reward: 400,
         speedMin: 46,
         speedMax: 62,
@@ -130,6 +135,11 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
       stealNoAnswerPenalty: 10,
       autoPresentOnMilestone: false,
       selfGradeMode: false,
+      allTeamsRaceMode: true,
+      wrongPenaltyMode: 'deduct',
+      wrongPenaltyPoints: 20,
+      wrongStunDurationSec: 4,
+      priorityHeadStartSec: 3,
     },
     fishStorm: {
       durationSec: 18,
@@ -140,6 +150,15 @@ export function createDefaultConfig(roomId = 'LOP10A'): GameConfig {
       tierWeights: { 1: 42, 2: 32, 3: 18, 4: 8, 5: 0 },
     },
   };
+}
+
+export function normalizeGameConfig(raw: Partial<GameConfig> | null | undefined, roomId = 'LOP10A'): GameConfig {
+  const defaults = createDefaultConfig(roomId);
+  if (!raw || typeof raw !== 'object') return defaults;
+  const admin = new AdminManager();
+  const merged = admin.mergeConfigPatch(defaults, raw);
+  merged.roomId = roomId;
+  return merged;
 }
 
 export function createDefaultQuestions(): QuizQuestion[] {
@@ -396,7 +415,7 @@ export class AdminManager {
       next.teamAutoSweep = patch.teamAutoSweep.map(Boolean) as [boolean, boolean, boolean, boolean];
     }
     if (patch.weapons) {
-      ([1, 2, 3, 4] as const).forEach((lvl) => {
+      WEAPON_LEVELS.forEach((lvl) => {
         const w = patch.weapons![lvl];
         if (!w) return;
         next.weapons[lvl] = {
@@ -420,7 +439,7 @@ export class AdminManager {
           ...next.fishTiers[t],
           hpMin,
           hpMax,
-          sizeScale: Math.max(0.5, Math.min(2.2, Number(ft.sizeScale ?? next.fishTiers[t].sizeScale))),
+          sizeScale: Math.max(0.5, Math.min(2.4, Number(ft.sizeScale ?? next.fishTiers[t].sizeScale))),
           reward: Math.max(1, Math.round(Number(ft.reward ?? next.fishTiers[t].reward))),
           speedMin: Math.max(15, Math.round(Number(ft.speedMin ?? next.fishTiers[t].speedMin))),
           speedMax: Math.max(20, Math.round(Number(ft.speedMax ?? next.fishTiers[t].speedMax))),
@@ -453,6 +472,14 @@ export class AdminManager {
       next.quiz.stealClaimTimeSec = Math.max(2, Math.min(30, Math.round(next.quiz.stealClaimTimeSec)));
       next.quiz.stealAnswerTimeSec = Math.max(3, Math.min(60, Math.round(next.quiz.stealAnswerTimeSec)));
       next.quiz.correctReward = Math.max(0, Math.round(next.quiz.correctReward));
+      next.quiz.allTeamsRaceMode = next.quiz.allTeamsRaceMode !== false;
+      next.quiz.wrongPenaltyMode =
+        next.quiz.wrongPenaltyMode === 'stun' || next.quiz.wrongPenaltyMode === 'both'
+          ? next.quiz.wrongPenaltyMode
+          : 'deduct';
+      next.quiz.wrongPenaltyPoints = Math.max(0, Math.min(500, Math.round(Number(next.quiz.wrongPenaltyPoints ?? 20))));
+      next.quiz.wrongStunDurationSec = Math.max(1, Math.min(20, Number(next.quiz.wrongStunDurationSec ?? 4)));
+      next.quiz.priorityHeadStartSec = Math.max(1, Math.min(10, Number(next.quiz.priorityHeadStartSec ?? 3)));
     }
     if (patch.fishStorm) {
       next.fishStorm = {

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ClientRole, TeamId } from '../../engine/types.ts';
-import { getApiHeaders, getApiUrl, setApiAuthToken } from '../net/apiConfig.ts';
+import { API_BASE, getApiHeaders, getApiUrl, setApiAuthToken } from '../net/apiConfig.ts';
 
 export interface AuthUser {
   username: string;
@@ -88,6 +88,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(null);
       setWsToken('');
       setApiAuthToken('');
+      const target = API_BASE || (typeof window !== 'undefined' ? window.location.origin : '');
+      setAuthError(
+        `Không thể kết nối máy chủ API (${target}). Kiểm tra lại Render đã chạy chưa hoặc biến VITE_API_BASE / CORS_ORIGIN.`
+      );
     } finally {
       setAuthLoading(false);
     }
@@ -130,7 +134,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setApiAuthToken(nextToken);
         return { ok: true };
       } catch {
-        const msg = 'Lỗi kết nối máy chủ khi thiết lập tài khoản.';
+        const target = API_BASE || (typeof window !== 'undefined' ? window.location.origin : '');
+        const msg = `Lỗi kết nối máy chủ (${target}) khi thiết lập tài khoản.`;
         setAuthError(msg);
         return { ok: false, error: msg };
       }
@@ -165,7 +170,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setApiAuthToken(nextToken);
       return { ok: true };
     } catch {
-      const msg = 'Không thể kết nối máy chủ xác thực.';
+      const target = API_BASE || (typeof window !== 'undefined' ? window.location.origin : '');
+      const msg = `Không thể kết nối máy chủ xác thực (${target}). Hãy kiểm tra Render đang chạy, link VITE_API_BASE đúng và CORS_ORIGIN hợp lệ.`;
       setAuthError(msg);
       return { ok: false, error: msg };
     }

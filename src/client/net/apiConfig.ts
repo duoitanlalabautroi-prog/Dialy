@@ -2,10 +2,18 @@ function stripTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
+function normalizeApiBase(raw: string): string {
+  const trimmed = stripTrailingSlash(raw.trim());
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimmed)) return `http://${trimmed}`;
+  return `https://${trimmed}`;
+}
+
 const rawApiBase = String(import.meta.env.VITE_API_BASE || '').trim();
 const rawWsUrl = String(import.meta.env.VITE_WS_URL || '').trim();
 
-export const API_BASE = rawApiBase ? stripTrailingSlash(rawApiBase) : '';
+export const API_BASE = normalizeApiBase(rawApiBase);
 
 let inMemoryBearerToken = '';
 

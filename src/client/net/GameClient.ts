@@ -73,6 +73,14 @@ export class GameClient {
     this.send('team:input', { rotateDir, firing });
   }
 
+  public sendTeamAim(angleOffset: number, force = false): void {
+    if (!Number.isFinite(angleOffset)) return;
+    const now = performance.now();
+    if (!force && now - this.lastAimSendTs < 38) return;
+    this.lastAimSendTs = now;
+    this.send('team:aim', { angleOffset });
+  }
+
   private openSocket(): void {
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
@@ -172,6 +180,9 @@ export class GameClient {
       this.snapshot.bossWarningTimer = payload.bossWarningTimer;
       this.snapshot.bossBannerText = payload.bossBannerText || '';
       this.snapshot.fishStorm = payload.fishStorm;
+      if (payload.fishEvents) {
+        this.snapshot.fishEvents = payload.fishEvents;
+      }
       this.snapshot.inkClouds = Array.isArray(payload.inkClouds) ? payload.inkClouds : [];
       this.snapshot.fishes = payload.fishes;
       this.snapshot.bullets = payload.bullets;
@@ -225,6 +236,11 @@ export class GameClient {
       this.snapshot.phase = payload.phase;
     } else if (type === 'storm:started' || type === 'storm:stopped') {
       this.snapshot.fishStorm = payload.fishStorm;
+    } else if (type === 'fish:events_updated') {
+      if (payload.fishEvents) this.snapshot.fishEvents = payload.fishEvents;
+      if (typeof payload.warningSec === 'number') this.snapshot.bossWarningTimer = payload.warningSec;
+      if (typeof payload.bannerText === 'string') this.snapshot.bossBannerText = payload.bannerText;
+      if (Array.isArray(payload.fishes)) this.snapshot.fishes = payload.fishes;
     } else if (type === 'boss:spawned' || type === 'mermaid:spawned') {
       this.snapshot.bossWarningTimer = payload.warningSec ?? 3.8;
       this.snapshot.bossBannerText = payload.bannerText || '';
