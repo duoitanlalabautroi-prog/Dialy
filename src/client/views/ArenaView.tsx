@@ -42,6 +42,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
   snapshotRef.current = snapshot;
   const myTeamIdRef = useRef<TeamId | null>(myTeamId);
   myTeamIdRef.current = myTeamId;
+  const localAimRef = useRef<{ teamId: TeamId; angleOffset: number; ts: number } | null>(null);
 
   const [muted, setMuted] = useState(sound.muted);
   const [showHelp, setShowHelp] = useState(false);
@@ -76,6 +77,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     const cannonCanvas = cannonCanvasRef.current;
     if (!bgCanvas || !oceanCanvas || !cannonCanvas) return;
 
+    let oceanCtx: CanvasRenderingContext2D | null = null;
+    let cannonCtx: CanvasRenderingContext2D | null = null;
     const resize = () => {
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
@@ -84,6 +87,8 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
       oceanCanvas.height = h;
       cannonCanvas.width = w;
       cannonCanvas.height = h;
+      oceanCtx = oceanCanvas.getContext('2d');
+      cannonCtx = cannonCanvas.getContext('2d');
     };
     resize();
     window.addEventListener('resize', resize);
@@ -94,9 +99,9 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
     let elapsed = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      if (now - lastDraw < 30) return;
+      if (now - lastDraw < 14) return;
       lastDraw = now;
-      const dt = Math.min(0.06, (now - last) / 1000);
+      const dt = Math.min(0.05, Math.max(0.004, (now - last) / 1000));
       last = now;
       elapsed += dt;
       const snap = client.snapshot || snapshotRef.current;
@@ -108,10 +113,14 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
         snap.phase === 'gameover'
       );
 
-      const oCtx = oceanCanvas.getContext('2d');
-      if (oCtx) {
+      const tickAgeSec =
+        !isPausedOrQuiz && snap.phase === 'playing' && client.lastTickClientTs > 0
+          ? (now - client.lastTickClientTs) / 1000
+          : 0;
+
+      if (oceanCtx) {
         oceanRenderer.renderScene(
-          oCtx,
+          oceanCtx,
           oceanCanvas.width,
           oceanCanvas.height,
           elapsed,
@@ -120,20 +129,32 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
           snap.bombsInFlight,
           snap.fishStorm.active,
           snap.inkClouds || [],
-          snap.fishEvents
+          snap.fishEvents,
+          tickAgeSec
         );
       }
 
-      const cCtx = cannonCanvas.getContext('2d');
-      if (cCtx) {
+      const activeTid = myTeamIdRef.current;
+      const localAim = localAimRef.current;
+      const localAimOverride =
+        activeTid !== null &&
+        snap.phase === 'playing' &&
+        localAim &&
+        localAim.teamId === activeTid &&
+        now - localAim.ts < 350
+          ? { teamId: activeTid, angleOffset: localAim.angleOffset }
+          : null;
+
+      if (cannonCtx) {
         cannonRenderer.renderCannons(
-          cCtx,
+          cannonCtx,
           cannonCanvas.width,
           cannonCanvas.height,
           snap.teams,
           elapsed,
-          myTeamIdRef.current,
-          snap.config.activeTeamCount ?? 4
+          activeTid,
+          snap.config.activeTeamCount ?? 4,
+          localAimOverride
         );
       }
     };
@@ -143,7 +164,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, []);
+  }, [client]);
 
   // Subscribe to visual + audio server events
   useEffect(() => {
@@ -333,12 +354,14 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
 
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
         e.preventDefault();
+        localAimRef.current = null;
         if (!held.left) {
           held.left = true;
           syncInput(true);
         }
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
         e.preventDefault();
+        localAimRef.current = null;
         if (!held.right) {
           held.right = true;
           syncInput(true);
@@ -625,21 +648,28 @@ export const ArenaView: React.FC<ArenaViewProps> = ({
         myTeamId !== null && snapshot.phase === 'playing' ? 'cursor-crosshair' : ''
       }`}
       onMouseMove={(e) => {
-        if (myTeamIdRef.current === null || snapshotRef.current.phase !== 'playing') return;
+        const tid = myTeamIdRef.current;
+        if (tid === null || snapshotRef.current.phase !== 'playing') return;
         const target = e.target as HTMLElement | null;
         if (target?.closest('[role="dialog"]')) return;
         const offset = computeMouseAimOffset(e.clientX, e.clientY);
-        if (offset !== null) client.sendTeamAim(offset);
+        if (offset !== null) {
+          localAimRef.current = { teamId: tid, angleOffset: offset, ts: performance.now() };
+          client.sendTeamAim(offset);
+        }
       }}
       onMouseDown={(e) => {
         if (e.button !== 0) return;
-        if (myTeamIdRef.current === null || snapshotRef.current.phase !== 'playing') return;
+        const tid = myTeamIdRef.current;
+        if (tid === null || snapshotRef.current.phase !== 'playing') return;
         const target = e.target as HTMLElement | null;
         if (target?.closest('button, input, select, textarea, a, [role="dialog"], header, footer')) return;
         const offset = computeMouseAimOffset(e.clientX, e.clientY);
-        if (offset !== null) client.sendTeamAim(offset, true);
+        if (offset !== null) {
+          localAimRef.current = { teamId: tid, angleOffset: offset, ts: performance.now() };
+        }
         mouseFireHeldRef.current = true;
-        client.sendTeamInput(0, true, true);
+        client.sendTeamInput(0, true, true, offset ?? undefined);
       }}
     >
       {/* 3-Layer Preserved Ocean + Cannon Canvases */}

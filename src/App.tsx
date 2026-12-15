@@ -80,6 +80,18 @@ function AppContent() {
 
   useEffect(() => {
     let lastUiSync = 0;
+    const canvasOnlyEvents = new Set([
+      'bullet:fired',
+      'combat:impacts',
+      'boss:spawned',
+      'mermaid:spawned',
+      'combat:bomb_launched',
+      'combat:bomb_exploded',
+      'combat:attack_result',
+      'team:shot_rejected',
+      'action:rejected',
+    ]);
+
     const unsub = client.onMessage((type, payload) => {
       if (type === 'ws:connected') {
         setWsConnected(Boolean(payload.connected));
@@ -98,9 +110,13 @@ function AppContent() {
         setEndReason('');
       }
 
+      if (canvasOnlyEvents.has(type)) {
+        return;
+      }
+
       if (type === 'tick:delta') {
         const now = performance.now();
-        if (now - lastUiSync < 120) return;
+        if (now - lastUiSync < 125) return;
         lastUiSync = now;
       }
 
@@ -108,7 +124,7 @@ function AppContent() {
         setSnapshot({ ...client.snapshot });
         setMyTeamId(client.teamId);
       }
-      if (client.questionBank) {
+      if ((type === 'init:snapshot' || type === 'questions:updated') && client.questionBank) {
         setQuestionBank(client.questionBank.slice());
       }
     });

@@ -114,8 +114,9 @@ export class OceanRenderer {
   }
 
   public spawnCoins(x: number, y: number, team: TeamState, reward: number, isBoss: boolean): void {
-    const count = isBoss ? 18 : Math.min(9, Math.max(2, Math.floor(reward / 20)));
+    const count = isBoss ? 14 : Math.min(7, Math.max(2, Math.floor(reward / 20)));
     for (let c = 0; c < count; c++) {
+      if (this.coins.length >= 56) this.coins.shift();
       this.coins.push({
         x: x + (Math.random() - 0.5) * 28,
         y: y + (Math.random() - 0.5) * 28,
@@ -129,6 +130,7 @@ export class OceanRenderer {
   }
 
   public spawnFloatingText(x: number, y: number, text: string, teamId: TeamId, scale = 1): void {
+    if (this.floatingTexts.length >= 28) this.floatingTexts.shift();
     const pal = TEAM_PALETTES[teamId];
     this.floatingTexts.push({
       x,
@@ -368,7 +370,8 @@ export class OceanRenderer {
     bombs: BombFlight[],
     stormActive: boolean,
     inkClouds: InkCloudEntity[] = [],
-    fishEvents?: FishEventsState
+    fishEvents?: FishEventsState,
+    tickAgeSec = 0
   ): void {
     ctx.clearRect(0, 0, viewportW, viewportH);
     ctx.save();
@@ -452,10 +455,10 @@ export class OceanRenderer {
       ctx.restore();
     }
 
-    // 3. Sea creatures with smooth client velocity-assisted interpolation & adaptive detail
+    // 3. Sea creatures with smooth 60fps velocity-assisted interpolation & adaptive detail
     const lowDetail = fishes.length > 36 || this.lastStepDt > 0.048;
     const seenIds = new Set<number>();
-    const blend = Math.min(1, Math.max(0.25, this.lastStepDt * 14));
+    const blend = Math.min(1, Math.max(0.18, this.lastStepDt * 18));
     for (let i = 0; i < fishes.length; i++) {
       const f = fishes[i];
       seenIds.add(f.id);
@@ -469,8 +472,9 @@ export class OceanRenderer {
           pos.x = f.x;
           pos.y = f.y;
         } else {
-          pos.x += (f.vx || 0) * Math.min(0.03, this.lastStepDt * 0.4);
-          pos.y += (f.vy || 0) * Math.min(0.03, this.lastStepDt * 0.4);
+          const stepLead = Math.min(0.02, this.lastStepDt * 0.5);
+          pos.x += (f.vx || 0) * stepLead;
+          pos.y += (f.vy || 0) * stepLead;
           pos.x += (f.x - pos.x) * blend;
           pos.y += (f.y - pos.y) * blend;
         }
@@ -523,12 +527,15 @@ export class OceanRenderer {
       ctx.restore();
     }
 
-    // 5. Bullets (Lv 1-6 + Overdrive + Super Weapon)
+    // 5. Bullets (Lv 1-6 + Overdrive + Super Weapon) with 60fps lead extrapolation
+    const bulletLead = Math.max(0, Math.min(0.085, tickAgeSec));
     for (let i = 0; i < bullets.length; i++) {
       const b = bullets[i];
       const pal = TEAM_PALETTES[b.teamId];
+      const bx = b.x + (b.vx || 0) * bulletLead;
+      const by = b.y + (b.vy || 0) * bulletLead;
       ctx.save();
-      ctx.translate(b.x, b.y);
+      ctx.translate(bx, by);
       ctx.rotate(b.angle);
 
       if (b.isSuper || b.isOverdrive || b.level >= 6) {

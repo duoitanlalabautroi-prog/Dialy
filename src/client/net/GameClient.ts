@@ -7,6 +7,7 @@ export class GameClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
   private shouldReconnect = true;
+  private lastInputSendTs = 0;
   private lastAimSendTs = 0;
   private wsToken = '';
 
@@ -18,6 +19,7 @@ export class GameClient {
   public lastError: string | null = null;
   public snapshot: RoomSnapshot | null = null;
   public questionBank: QuizQuestion[] = [];
+  public lastTickClientTs = 0;
 
   private listeners: Set<ServerMessageHandler> = new Set();
 
@@ -66,17 +68,27 @@ export class GameClient {
     this.ws.send(JSON.stringify({ type, payload }));
   }
 
-  public sendTeamInput(rotateDir: -1 | 0 | 1, firing: boolean, force = false): void {
+  public sendTeamInput(
+    rotateDir: -1 | 0 | 1,
+    firing: boolean,
+    force = false,
+    angleOffset?: number
+  ): void {
     const now = performance.now();
-    if (!force && now - this.lastAimSendTs < 40) return;
-    this.lastAimSendTs = now;
-    this.send('team:input', { rotateDir, firing });
+    if (!force && now - this.lastInputSendTs < 40) return;
+    this.lastInputSendTs = now;
+    if (typeof angleOffset === 'number' && Number.isFinite(angleOffset)) {
+      this.lastAimSendTs = now;
+      this.send('team:input', { rotateDir, firing, angleOffset });
+    } else {
+      this.send('team:input', { rotateDir, firing });
+    }
   }
 
   public sendTeamAim(angleOffset: number, force = false): void {
     if (!Number.isFinite(angleOffset)) return;
     const now = performance.now();
-    if (!force && now - this.lastAimSendTs < 38) return;
+    if (!force && now - this.lastAimSendTs < 32) return;
     this.lastAimSendTs = now;
     this.send('team:aim', { angleOffset });
   }
@@ -160,6 +172,7 @@ export class GameClient {
       this.teamId = payload.teamId;
       this.username = payload.username || '';
       this.snapshot = payload.snapshot;
+      this.lastTickClientTs = performance.now();
       if (Array.isArray(payload.questionBank)) {
         this.questionBank = payload.questionBank;
       }
@@ -170,10 +183,12 @@ export class GameClient {
 
     if (type === 'match:started' && payload.snapshot) {
       this.snapshot = payload.snapshot;
+      this.lastTickClientTs = performance.now();
       return;
     }
 
     if (type === 'tick:delta') {
+      this.lastTickClientTs = performance.now();
       this.snapshot.phase = payload.phase;
       this.snapshot.matchTimeRemaining = payload.matchTimeRemaining;
       this.snapshot.bossTimer = payload.bossTimer;

@@ -13,7 +13,8 @@ export class CannonRenderer {
     teams: TeamState[],
     elapsedTime: number,
     highlightTeamId: number | null = null,
-    activeTeamCount: 3 | 4 = 4
+    activeTeamCount: 3 | 4 = 4,
+    localAimOverride: { teamId: number; angleOffset: number } | null = null
   ): void {
     ctx.clearRect(0, 0, viewportW, viewportH);
     ctx.save();
@@ -33,7 +34,11 @@ export class CannonRenderer {
       const visualLevel = isOverdrive ? 6 : team.weaponLevel;
       const recoilDist = team.recoil * (10 + visualLevel * 1.1);
 
-      const canvasRot = team.edge === 'top' ? Math.PI - team.angleOffset : team.angleOffset;
+      const effectiveOffset =
+        !isStunned && localAimOverride && localAimOverride.teamId === team.id
+          ? localAimOverride.angleOffset
+          : team.angleOffset;
+      const canvasRot = team.edge === 'top' ? Math.PI - effectiveOffset : effectiveOffset;
 
       ctx.save();
       ctx.translate(team.x, team.y);
